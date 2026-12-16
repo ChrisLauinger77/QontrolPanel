@@ -16,6 +16,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '0 0 1 * *'
+      timezone: "Europe/Berlin"
 permissions:
   contents: read
 env:
