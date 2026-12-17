@@ -2331,6 +2331,7 @@ private slots:
         QVERIFY(!ApplicationIdentity::isPath("session:ac/dc player"));
         QVERIFY(ApplicationIdentity::isIdentity("session:ac/dc player"));
         QCOMPARE(ApplicationIdentity::storedKey("Session:AC/DC Player"), QString("session:ac/dc player"));
+        QCOMPARE(ApplicationIdentity::storedKey("session:A\\B"), ApplicationIdentity::forSession({}, "a\\b"));
         // System sounds keep a fixed identity independent of the UI language.
         QVERIFY(ApplicationIdentity::isIdentity(ApplicationIdentity::systemSounds()));
         QVERIFY(!ApplicationIdentity::isPath(ApplicationIdentity::systemSounds()));

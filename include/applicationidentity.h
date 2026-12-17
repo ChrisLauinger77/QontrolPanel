@@ -72,11 +72,15 @@ namespace ApplicationIdentity
         return executableName.trimmed().toCaseFolded();
     }
 
-    // Normalizes a key read from a policy file without reinterpreting it.
+    // Normalizes a stored or caller-supplied key without reinterpreting it.
+    // Native paths use '\\', which legacy basenames cannot contain either.
     inline QString storedKey(const QString& key)
     {
         const QString trimmed = key.trimmed();
-        return isPath(trimmed) ? normalizePath(trimmed) : trimmed.toCaseFolded();
+        if (trimmed.startsWith(QLatin1String("session:"), Qt::CaseInsensitive))
+            return trimmed.toCaseFolded();
+        const bool path = trimmed.contains(QLatin1Char('\\')) || trimmed.contains(QLatin1Char('/'));
+        return path ? normalizePath(trimmed) : trimmed.toCaseFolded();
     }
 
     // Path-specific rules take precedence over legacy basename rules. Returns the
