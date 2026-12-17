@@ -77,11 +77,14 @@ public:
     Q_INVOKABLE void setOutputDeviceById(const QString& deviceId);
     Q_INVOKABLE void setInputDeviceById(const QString& deviceId);
 
-    // Grouped application methods
-    Q_INVOKABLE ExecutableSessionModel* getSessionsForExecutable(const QString& executableName);
-    Q_INVOKABLE void setExecutableVolume(const QString& executableName, int volume);
-    Q_INVOKABLE void setExecutableMute(const QString& executableName, bool muted);
-    Q_INVOKABLE int rememberedApplicationVolume(const QString& executableName) const;
+    // Grouped application methods. Groups are addressed by application identity
+    // (executableId); executableName is the basename used by legacy rules.
+    Q_INVOKABLE ExecutableSessionModel* getSessionsForExecutable(const QString& executableId);
+    Q_INVOKABLE void setExecutableVolume(const QString& executableId, int volume);
+    Q_INVOKABLE void setExecutableMute(const QString& executableId, bool muted);
+    // Resolves an identity rule first, then a legacy basename rule. A single
+    // legacy basename argument looks up that legacy rule.
+    Q_INVOKABLE int rememberedApplicationVolume(const QString& executableId, const QString& executableName = {}) const;
     Q_INVOKABLE bool clearRememberedApplicationVolumes();
 
     // ChatMix methods
@@ -105,8 +108,9 @@ public:
     Q_INVOKABLE bool setCustomApplicationName(const QString& originalName, int streamIndex, const QString& customName);
     Q_INVOKABLE QString getCustomApplicationName(const QString& originalName, int streamIndex) const;
 
-    Q_INVOKABLE QString getCustomExecutableName(const QString& executableName) const;
-    Q_INVOKABLE bool setCustomExecutableName(const QString& executableName, const QString& customName);
+    Q_INVOKABLE QString getCustomExecutableName(const QString& executableId, const QString& executableName) const;
+    Q_INVOKABLE bool setCustomExecutableName(const QString& executableId, const QString& executableName,
+                                             const QString& customName);
 
     QVariantMap applicationAudioLevels() const { return m_applicationAudioLevels; }
     Q_INVOKABLE int getApplicationAudioLevel(const QString& appId) const;
@@ -129,10 +133,11 @@ public:
     Q_INVOKABLE QString getCustomDeviceIcon(const QString& originalName) const;
     Q_INVOKABLE QString getDisplayIconForDevice(const QString& deviceName, bool isInput) const;
 
-    Q_INVOKABLE bool isApplicationMutedInBackground(const QString& executableName) const;
-    Q_INVOKABLE bool setApplicationMutedInBackground(const QString& executableName, bool muted);
+    Q_INVOKABLE bool isApplicationMutedInBackground(const QString& executableId, const QString& executableName) const;
+    Q_INVOKABLE bool setApplicationMutedInBackground(const QString& executableId, const QString& executableName,
+                                                     bool muted);
 
-    Q_INVOKABLE int getExecutableVolume(const QString& executableName) const;
+    Q_INVOKABLE int getExecutableVolume(const QString& executableId) const;
 
 signals:
     void lastErrorChanged();
@@ -174,13 +179,14 @@ private slots:
     void onOutputAudioLevelChanged(int level);
     void onInputAudioLevelChanged(int level);
     void onApplicationAudioLevelChanged(const QString& appId, int level);
-    void onApplicationFocusChanged(const QString& executableName, bool hasFocus);
+    void onApplicationFocusChanged(const QString& executableId, bool hasFocus);
 
 private:
     QString m_lastError;
     bool savePolicyFile(const QString& path, const QJsonDocument& document);
     bool reportPolicySaveResult(bool saved);
-    void applyBackgroundMute(const QString& executableName, bool hasFocus);
+    void applyBackgroundMute(const QString& executableId, bool hasFocus);
+    QString executableNameForId(const QString& executableId) const;
 
     int m_outputVolume;
     int m_inputVolume;
@@ -211,13 +217,12 @@ private:
 
     void queueVolumeRestoration();
     void setApplicationVolumeFromPolicy(const QString& appId, int volume);
-    static QString normalizedExecutableName(const QString& executableName);
     QString getApplicationVolumesFilePath() const;
     void loadRememberedApplicationVolumes();
     bool saveRememberedApplicationVolumes(const QMap<QString, int>& entries);
     void scheduleRememberedApplicationVolumesSave();
     void flushRememberedApplicationVolumes();
-    void rememberApplicationVolume(const QString& executableName, int volume);
+    void rememberApplicationVolume(const QString& executableId, int volume);
     void rememberCurrentApplicationVolumes(bool onlyMissing = false);
     void applyRememberedApplicationVolumes(const QList<AudioApplication>& applications,
                                            const QSet<QString>& previousSessionIds);
@@ -231,7 +236,6 @@ private:
     int m_inputAudioLevel = 0;
 
     void updateGroupForApplication(const QString& appId);
-    int findGroupIndex(const QString& executableName) const;
 
     struct AppRename {
         QString originalName;
@@ -239,6 +243,9 @@ private:
         int streamIndex;
     };
 
+    // originalName is an application identity or a legacy basename. An identity
+    // rule with an empty customName restores the original name for that
+    // installation while a legacy basename rule still applies to others.
     struct ExecutableRename {
         QString originalName;
         QString customName;
@@ -252,6 +259,7 @@ private:
 
     QList<AppLock> m_appLocks;
     QList<ExecutableRename> m_executableRenames;
+    const ExecutableRename* findExecutableRename(const QString& executableId, const QString& executableName) const;
 
     void loadExecutableRenamesFromFile();
     bool saveExecutableRenamesToFile(const QList<ExecutableRename>& entries);
@@ -264,9 +272,9 @@ private:
     QString getAppRenamesFilePath() const;
     void createDefaultAppRenames();
     void refreshApplicationDisplayNames(const QString& originalName, int streamIndex);
-    void refreshExecutableDisplayName(const QString& executableName);
+    void refreshExecutableDisplayName();
     QVariantMap m_applicationAudioLevels;
-    void updateSingleGroupAudioLevel(const QString& executableName);
+    void updateSingleGroupAudioLevel(const QString& executableId);
 
     void loadAppLocksFromFile();
     bool saveAppLocksToFile(const QList<AppLock>& entries);

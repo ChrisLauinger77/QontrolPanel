@@ -2,6 +2,7 @@
 #include <QSignalSpy>
 #include <QAbstractItemModelTester>
 #include "audiomodels.h"
+#include "applicationidentity.h"
 #include "sessionindices.h"
 #include "headsetlevelpolicy.h"
 #include "headsetequalizer.h"
@@ -38,6 +39,50 @@
 #include <QSettings>
 #include <memory>
 #endif
+
+namespace
+{
+    // Installations that share chrome.exe but must remain independent mixer entries.
+    const QString chromePath = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+    const QString chromiumPath = "C:\\Users\\Test\\AppData\\Local\\Chromium\\Application\\chrome.exe";
+    const QString slimjetPath = "C:\\Program Files\\Slimjet\\chrome.exe";
+
+    AudioApplication testSession(const QString& id, const QString& name, const QString& path, int volume = 50,
+                                 int streamIndex = 0)
+    {
+        AudioApplication app;
+        app.id = id;
+        app.name = name;
+        app.executablePath = path;
+        app.executableName = QString("Chrome");
+        app.executableId = ApplicationIdentity::forSession(path, name);
+        app.volume = volume;
+        app.streamIndex = streamIndex;
+        return app;
+    }
+
+    [[maybe_unused]] AudioApplication testSystemSounds()
+    {
+        AudioApplication app;
+        app.id = "system_sounds";
+        app.name = "System sounds";
+        app.executableName = "System sounds";
+        app.executableId = ApplicationIdentity::systemSounds();
+        app.volume = 80;
+        app.isSystemSounds = true;
+        return app;
+    }
+
+    QModelIndex groupIndex(const QAbstractItemModel* model, const QString& executableId)
+    {
+        for (int row = 0; row < model->rowCount(); ++row) {
+            const QModelIndex index = model->index(row, 0);
+            if (index.data(GroupedApplicationModel::ExecutableIdRole).toString() == executableId)
+                return index;
+        }
+        return {};
+    }
+} // namespace
 
 class FakeWorker : public QObject
 {
@@ -1575,36 +1620,38 @@ private slots:
         app.id = "session";
         app.name = "Player";
         app.executableName = "Player";
+        app.executablePath = "C:\\Apps\\Player.exe";
+        app.executableId = ApplicationIdentity::forSession(app.executablePath, app.name);
         app.streamIndex = 0;
         AudioManager::instance()->applicationsChanged({app});
         AudioDevice device;
         device.id = "endpoint";
         device.name = "Player";
         m_audio->outputDevices()->setDevices({device});
-        auto* sessions = m_audio->getSessionsForExecutable("Player");
+        auto* sessions = m_audio->getSessionsForExecutable(app.executableId);
         auto edit = [&](const QString& value) {
             if (policy == "commApps")
                 return value.isEmpty() ? m_audio->removeCommApp("Player") : m_audio->addCommApp("Player");
             if (policy == "appRenames")
                 return m_audio->setCustomApplicationName("Player", 0, value);
             if (policy == "executableRenames")
-                return m_audio->setCustomExecutableName("Player", value);
+                return m_audio->setCustomExecutableName(app.executableId, "Player", value);
             if (policy == "appLocks")
                 return m_audio->setApplicationLocked("Player", 0, !value.isEmpty());
             if (policy == "deviceRenames")
                 return m_audio->setCustomDeviceName("Player", value);
             if (policy == "deviceIcons")
                 return m_audio->setCustomDeviceIcon("Player", value);
-            return m_audio->setApplicationMutedInBackground("Player", !value.isEmpty());
+            return m_audio->setApplicationMutedInBackground(app.executableId, "Player", !value.isEmpty());
         };
         auto state = [&]() -> QVariant {
             if (policy == "commApps") return m_audio->isCommApp("Player");
             if (policy == "appRenames") return m_audio->getCustomApplicationName("Player", 0);
-            if (policy == "executableRenames") return m_audio->getCustomExecutableName("Player");
+            if (policy == "executableRenames") return m_audio->getCustomExecutableName(app.executableId, "Player");
             if (policy == "appLocks") return m_audio->isApplicationLocked("Player", 0);
             if (policy == "deviceRenames") return m_audio->getCustomDeviceName("Player");
             if (policy == "deviceIcons") return m_audio->getCustomDeviceIcon("Player");
-            return m_audio->isApplicationMutedInBackground("Player");
+            return m_audio->isApplicationMutedInBackground(app.executableId, "Player");
         };
         if (operation != "add")
             QVERIFY(edit("headset"));
@@ -1668,37 +1715,37 @@ private slots:
         player.id = "player-session";
         player.name = "Player";
         player.executableName = "Player";
+        player.executablePath = "C:\\Apps\\Player.exe";
+        player.executableId = ApplicationIdentity::forSession(player.executablePath, player.name);
         player.volume = 30;
-        AudioApplication systemSounds;
-        systemSounds.id = "system_sounds";
-        systemSounds.name = "System sounds";
-        systemSounds.executableName = "System sounds";
-        systemSounds.volume = 80;
-        systemSounds.isSystemSounds = true;
+        const AudioApplication systemSounds = testSystemSounds();
         AudioManager::instance()->applicationsChanged({player, systemSounds});
 
         AudioManager::instance()->applicationVolumeChanged(player.id, 42, false);
         AudioManager::instance()->applicationVolumeChanged(systemSounds.id, 15, false);
         const QString path = m_shortcutDataDirectory + "/applicationvolumes.json";
         QTRY_VERIFY(!JsonStore::load(path, "applicationVolumes").isNull());
-        QCOMPARE(m_audio->rememberedApplicationVolume("PLAYER"), 42);
+        QCOMPARE(m_audio->rememberedApplicationVolume("C:/APPS/player.exe"), 42);
+        QCOMPARE(m_audio->rememberedApplicationVolume(player.executableId, "Player"), 42);
+        QCOMPARE(m_audio->rememberedApplicationVolume("Player"), -1); // No legacy basename rule is written.
+        QCOMPARE(m_audio->rememberedApplicationVolume(systemSounds.executableId, "System sounds"), -1);
         QCOMPARE(m_audio->rememberedApplicationVolume("System sounds"), -1);
 
         AudioManager::instance()->applicationVolumeChanged(player.id, 10, true);
         m_audio->applyChatMixToApplications(50);
         QTest::qWait(350);
-        QCOMPARE(m_audio->rememberedApplicationVolume("player"), 42);
+        QCOMPARE(m_audio->rememberedApplicationVolume(player.executableId), 42);
         const QJsonDocument saved = JsonStore::load(path, "applicationVolumes");
         const QJsonArray entries = saved.object().value("applicationVolumes").toArray();
         QCOMPARE(entries.size(), 1);
-        QCOMPARE(entries.first().toObject().value("executableName").toString(), QString("player"));
+        QCOMPARE(entries.first().toObject().value("executableName").toString(), QString("c:/apps/player.exe"));
         QCOMPARE(entries.first().toObject().value("volume").toInt(), 42);
 
         m_audio.reset();
         m_audio.reset(AudioBridge::instance());
-        QCOMPARE(m_audio->rememberedApplicationVolume("Player"), 42);
+        QCOMPARE(m_audio->rememberedApplicationVolume(player.executableId, "Player"), 42);
         QVERIFY(m_audio->clearRememberedApplicationVolumes());
-        QCOMPARE(m_audio->rememberedApplicationVolume("Player"), -1);
+        QCOMPARE(m_audio->rememberedApplicationVolume(player.executableId, "Player"), -1);
         QCOMPARE(JsonStore::load(path, "applicationVolumes").object()
                      .value("applicationVolumes").toArray().size(), 0);
     }
@@ -1724,6 +1771,234 @@ private slots:
         }
         QVERIFY(m_audio->clearRememberedApplicationVolumes());
         QCOMPARE(m_audio->rememberedApplicationVolume("Player"), -1);
+    }
+    void sameBasenameInstallationsAreIndependentMixerEntries()
+    {
+        m_shortcuts.reset(KeyboardShortcutManager::instance());
+        m_audio.reset(AudioBridge::instance());
+        QVERIFY(!m_audio->isReady()); // Snapshots are injected; no Core Audio worker runs.
+        const auto chromeA = testSession("chrome-a", "Google Chrome", chromePath, 40, 0);
+        const auto chromeB = testSession("chrome-b", "Google Chrome", chromePath, 60, 1);
+        const auto chromium = testSession("chromium", "Chromium", chromiumPath, 50);
+        const auto slimjet = testSession("slimjet", "Slimjet", slimjetPath, 70);
+        const auto systemSounds = testSystemSounds();
+        auto* groups = m_audio->groupedApplications();
+        QAbstractItemModelTester tester(groups, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        AudioManager::instance()->applicationsChanged({chromeB, slimjet, systemSounds, chromium, chromeA});
+
+        QCOMPARE(groups->rowCount(), 4);
+        QCOMPARE(groups->index(3, 0).data(GroupedApplicationModel::IsSystemSoundsRole).toBool(), true);
+        QCOMPARE(groups->index(3, 0).data(GroupedApplicationModel::ExecutableIdRole).toString(),
+                 ApplicationIdentity::systemSounds());
+        const QPersistentModelIndex chromeRow(groupIndex(groups, chromeA.executableId));
+        const QPersistentModelIndex chromiumRow(groupIndex(groups, chromium.executableId));
+        const QPersistentModelIndex slimjetRow(groupIndex(groups, slimjet.executableId));
+        QVERIFY(chromeRow.isValid() && chromiumRow.isValid() && slimjetRow.isValid());
+        for (const auto& row : {chromeRow, chromiumRow, slimjetRow})
+            QCOMPARE(row.data(GroupedApplicationModel::ExecutableNameRole).toString(), QString("Chrome"));
+        QCOMPARE(chromeRow.data(GroupedApplicationModel::SessionCountRole).toInt(), 2);
+        QCOMPARE(chromeRow.data(GroupedApplicationModel::AverageVolumeRole).toInt(), 50);
+        QCOMPARE(chromeRow.data(GroupedApplicationModel::DisplayNameRole).toString(), QString("Google Chrome"));
+        QCOMPARE(chromeRow.data(GroupedApplicationModel::ExecutablePathRole).toString(), chromePath);
+        QCOMPARE(chromiumRow.data(GroupedApplicationModel::SessionCountRole).toInt(), 1);
+        QCOMPARE(chromiumRow.data(GroupedApplicationModel::DisplayNameRole).toString(), QString("Chromium"));
+
+        // Sessions of one installation remain grouped, ordered by stream index.
+        auto* chromeSessions = m_audio->getSessionsForExecutable(chromeA.executableId);
+        auto* chromiumSessions = m_audio->getSessionsForExecutable(chromium.executableId);
+        QCOMPARE(chromeSessions->rowCount(), 2);
+        QCOMPARE(chromeSessions->index(0, 0).data(ExecutableSessionModel::IdRole).toString(), chromeA.id);
+        QCOMPARE(chromeSessions->index(1, 0).data(ExecutableSessionModel::IdRole).toString(), chromeB.id);
+        QCOMPARE(chromiumSessions->rowCount(), 1);
+        QCOMPARE(m_audio->getSessionsForExecutable("Chrome")->rowCount(), 0);
+
+        QSignalSpy resets(groups, &QAbstractItemModel::modelReset);
+        QSignalSpy sessionResets(chromeSessions, &QAbstractItemModel::modelReset);
+        // Group controls address one installation only.
+        m_audio->setExecutableVolume(chromiumRow.data(GroupedApplicationModel::ExecutableIdRole).toString(), 20);
+        QCOMPARE(chromiumRow.data(GroupedApplicationModel::AverageVolumeRole).toInt(), 20);
+        QCOMPARE(chromeRow.data(GroupedApplicationModel::AverageVolumeRole).toInt(), 50);
+        QCOMPARE(slimjetRow.data(GroupedApplicationModel::AverageVolumeRole).toInt(), 70);
+        m_audio->setExecutableMute(chromeA.executableId, true);
+        QVERIFY(chromeRow.data(GroupedApplicationModel::AllMutedRole).toBool());
+        QVERIFY(!chromiumRow.data(GroupedApplicationModel::AnyMutedRole).toBool());
+        QVERIFY(!slimjetRow.data(GroupedApplicationModel::AnyMutedRole).toBool());
+
+        // Native volume, mute, and meter callbacks update only the owning installation.
+        AudioManager::instance()->applicationVolumeChanged(chromeB.id, 80, false);
+        QCOMPARE(chromeRow.data(GroupedApplicationModel::AverageVolumeRole).toInt(), 60);
+        QCOMPARE(chromeSessions->index(1, 0).data(ExecutableSessionModel::VolumeRole).toInt(), 80);
+        QCOMPARE(chromiumRow.data(GroupedApplicationModel::AverageVolumeRole).toInt(), 20);
+        QCOMPARE(m_audio->getExecutableVolume(chromium.executableId), 50); // Worker has not confirmed 20.
+        AudioManager::instance()->applicationMuteChanged(slimjet.id, true);
+        QVERIFY(slimjetRow.data(GroupedApplicationModel::AllMutedRole).toBool());
+        QVERIFY(!chromiumRow.data(GroupedApplicationModel::AnyMutedRole).toBool());
+        AudioManager::instance()->applicationAudioLevelChanged(chromeB.id, 65);
+        AudioManager::instance()->applicationAudioLevelChanged(chromium.id, 15);
+        QCOMPARE(chromeRow.data(GroupedApplicationModel::AverageAudioLevelRole).toInt(), 65);
+        QCOMPARE(chromiumRow.data(GroupedApplicationModel::AverageAudioLevelRole).toInt(), 15);
+        QCOMPARE(slimjetRow.data(GroupedApplicationModel::AverageAudioLevelRole).toInt(), 0);
+        QCOMPARE(resets.size(), 0);
+        QCOMPARE(sessionResets.size(), 0);
+
+        // A session leaving one installation keeps the other groups' rows.
+        AudioManager::instance()->applicationsChanged({chromeA, chromium, slimjet, systemSounds});
+        QCOMPARE(groups->rowCount(), 4);
+        QCOMPARE(chromeSessions->rowCount(), 1);
+        QCOMPARE(groupIndex(groups, chromeA.executableId).data(GroupedApplicationModel::SessionCountRole).toInt(), 1);
+        AudioManager::instance()->applicationsChanged({chromeA, slimjet, systemSounds});
+        QCOMPARE(groups->rowCount(), 3);
+        QVERIFY(!groupIndex(groups, chromium.executableId).isValid());
+        QVERIFY(groupIndex(groups, chromeA.executableId).isValid());
+    }
+    void legacyExecutableRenamesApplyUntilInstallationOverrides()
+    {
+        const QString path = m_shortcutDataDirectory + "/executablenames.json";
+        const QJsonObject legacy{{"originalName", "Chrome"}, {"customName", "Browser"}};
+        QVERIFY(JsonStore::save(path, QJsonDocument(QJsonObject{{"executableRenames", QJsonArray{legacy}}})));
+        m_shortcuts.reset(KeyboardShortcutManager::instance());
+        m_audio.reset(AudioBridge::instance());
+        const auto chrome = testSession("chrome", "Google Chrome", chromePath);
+        const auto chromium = testSession("chromium", "Chromium", chromiumPath);
+        AudioManager::instance()->applicationsChanged({chrome, chromium});
+        auto* groups = m_audio->groupedApplications();
+        const auto displayName = [&](const AudioApplication& app) {
+            return groupIndex(groups, app.executableId).data(GroupedApplicationModel::DisplayNameRole).toString();
+        };
+        // The ambiguous legacy rule applies to both installations; neither is chosen arbitrarily.
+        QCOMPARE(m_audio->getCustomExecutableName(chrome.executableId, "Chrome"), QString("Browser"));
+        QCOMPARE(m_audio->getCustomExecutableName(chromium.executableId, "Chrome"), QString("Browser"));
+        QCOMPARE(displayName(chrome), QString("Browser"));
+        QCOMPARE(displayName(chromium), QString("Browser"));
+        QVERIFY(!m_audio->setCustomExecutableName("Chrome", "Chrome", "Basename")); // Only identities are written.
+
+        QVERIFY(m_audio->setCustomExecutableName(chromium.executableId, "Chrome", "Open browser"));
+        QCOMPARE(displayName(chromium), QString("Open browser"));
+        QCOMPARE(displayName(chrome), QString("Browser"));
+        // Resetting under a legacy rule stores an installation-specific override.
+        QVERIFY(m_audio->setCustomExecutableName(chrome.executableId, "Chrome", ""));
+        QCOMPARE(m_audio->getCustomExecutableName(chrome.executableId, "Chrome"), QString("Chrome"));
+        QCOMPARE(displayName(chrome), QString("Google Chrome"));
+        QCOMPARE(displayName(chromium), QString("Open browser"));
+        // A third installation without its own rule still follows the legacy rule.
+        QCOMPARE(m_audio->getCustomExecutableName(ApplicationIdentity::normalizePath(slimjetPath), "Chrome"),
+                 QString("Browser"));
+
+        const QJsonArray entries = JsonStore::load(path, "executableRenames").object().value("executableRenames").toArray();
+        QCOMPARE(entries.size(), 3);
+        QVERIFY(entries.contains(legacy)); // The legacy rule is retained unchanged.
+        QVERIFY(entries.contains(QJsonObject{{"originalName", chrome.executableId}, {"customName", ""}}));
+        QVERIFY(entries.contains(QJsonObject{{"originalName", chromium.executableId}, {"customName", "Open browser"}}));
+
+        m_audio.reset();
+        m_audio.reset(AudioBridge::instance());
+        QCOMPARE(m_audio->getCustomExecutableName(chrome.executableId, "Chrome"), QString("Chrome"));
+        QCOMPARE(m_audio->getCustomExecutableName(chromium.executableId, "Chrome"), QString("Open browser"));
+    }
+    void legacyRememberedVolumesAndBackgroundMuteKeepWorking()
+    {
+        const QString volumes = m_shortcutDataDirectory + "/applicationvolumes.json";
+        const QString backgroundMute = m_shortcutDataDirectory + "/backgroundmute.json";
+        QVERIFY(JsonStore::save(volumes, QJsonDocument(QJsonObject{{"applicationVolumes", QJsonArray{
+            QJsonObject{{"executableName", "chrome"}, {"volume", 35}}}}})));
+        QVERIFY(JsonStore::save(backgroundMute, QJsonDocument(QJsonObject{{"backgroundMutedApps", QJsonArray{"Chrome"}}})));
+        UserSettings::instance()->setRememberApplicationVolumes(true);
+        m_shortcuts.reset(KeyboardShortcutManager::instance());
+        m_audio.reset(AudioBridge::instance());
+        const auto chrome = testSession("chrome", "Google Chrome", chromePath, 35);
+        const auto chromium = testSession("chromium", "Chromium", chromiumPath, 35);
+        const auto systemSounds = testSystemSounds();
+        AudioManager::instance()->applicationsChanged({chrome, chromium, systemSounds});
+
+        // Legacy volume applies to both installations until one stores its own value.
+        QCOMPARE(m_audio->rememberedApplicationVolume(chrome.executableId, "Chrome"), 35);
+        QCOMPARE(m_audio->rememberedApplicationVolume(chromium.executableId, "Chrome"), 35);
+        AudioManager::instance()->applicationVolumeChanged(chromium.id, 60, false);
+        AudioManager::instance()->applicationVolumeChanged(systemSounds.id, 10, false);
+        QCOMPARE(m_audio->rememberedApplicationVolume(chromium.executableId, "Chrome"), 60);
+        QCOMPARE(m_audio->rememberedApplicationVolume(chrome.executableId, "Chrome"), 35);
+        QCOMPARE(m_audio->rememberedApplicationVolume(systemSounds.executableId, "System sounds"), -1);
+        QTRY_COMPARE(JsonStore::load(volumes, "applicationVolumes").object()
+                         .value("applicationVolumes").toArray().size(), 2);
+        const QJsonArray savedVolumes = JsonStore::load(volumes, "applicationVolumes").object()
+                                            .value("applicationVolumes").toArray();
+        QVERIFY(savedVolumes.contains(QJsonObject{{"executableName", "chrome"}, {"volume", 35}}));
+        QVERIFY(savedVolumes.contains(QJsonObject{{"executableName", chromium.executableId}, {"volume", 60}}));
+
+        // Background mute: legacy rule for both, path-specific exception for one.
+        QVERIFY(m_audio->isApplicationMutedInBackground(chrome.executableId, "Chrome"));
+        QVERIFY(m_audio->isApplicationMutedInBackground(chromium.executableId, "Chrome"));
+        QVERIFY(m_audio->setApplicationMutedInBackground(chromium.executableId, "Chrome", false));
+        QVERIFY(!m_audio->isApplicationMutedInBackground(chromium.executableId, "Chrome"));
+        QVERIFY(m_audio->isApplicationMutedInBackground(chrome.executableId, "Chrome"));
+        QVERIFY(!m_audio->setApplicationMutedInBackground("", "Chrome", true));
+        const auto slimjetId = ApplicationIdentity::normalizePath(slimjetPath);
+        QVERIFY(m_audio->isApplicationMutedInBackground(slimjetId, "Chrome"));
+        QJsonArray mutedApps = JsonStore::load(backgroundMute, "backgroundMutedApps").object()
+                                   .value("backgroundMutedApps").toArray();
+        QCOMPARE(mutedApps.size(), 2);
+        QVERIFY(mutedApps.contains("chrome"));
+        QVERIFY(mutedApps.contains("!" + chromium.executableId));
+        // Re-enabling removes the exception; the legacy rule still provides the state.
+        QVERIFY(m_audio->setApplicationMutedInBackground(chromium.executableId, "Chrome", true));
+        QCOMPARE(JsonStore::load(backgroundMute, "backgroundMutedApps").object()
+                     .value("backgroundMutedApps").toArray(), QJsonArray{"chrome"});
+        QVERIFY(m_audio->setApplicationMutedInBackground(chromium.executableId, "Chrome", false));
+        // A path rule for an unrelated installation does not leak to same-basename installations.
+        QVERIFY(m_audio->setApplicationMutedInBackground("c:/tools/player.exe", "Player", true));
+        QVERIFY(!m_audio->isApplicationMutedInBackground("c:/other/player.exe", "Player"));
+
+        m_audio.reset();
+        m_audio.reset(AudioBridge::instance());
+        QVERIFY(m_audio->isApplicationMutedInBackground(chrome.executableId, "Chrome"));
+        QVERIFY(!m_audio->isApplicationMutedInBackground(chromium.executableId, "Chrome"));
+        QVERIFY(m_audio->isApplicationMutedInBackground(ApplicationIdentity::normalizePath("C:\\Tools\\Player.exe"),
+                                                        "Player"));
+        QCOMPARE(m_audio->rememberedApplicationVolume(chromium.executableId, "Chrome"), 60);
+        UserSettings::instance()->setRememberApplicationVolumes(false);
+    }
+    void legacyAppVolumeHotkeysYieldToInstallationHotkeys()
+    {
+        const auto chrome = testSession("chrome", "Google Chrome", chromePath, 50);
+        const auto chromium = testSession("chromium", "Chromium", chromiumPath, 50);
+        const auto slimjet = testSession("slimjet", "Slimjet", slimjetPath, 50);
+        // Unbound keys keep these entries out of native hotkey registration.
+        const auto hotkey = [](const QString& key, const QString& displayName) {
+            QJsonObject entry{{"executableName", key}, {"volumeUpKey", 0}, {"volumeUpModifiers", 0},
+                              {"volumeDownKey", 0}, {"volumeDownModifiers", 0}, {"volumeStepSize", 10}};
+            if (!displayName.isEmpty())
+                entry["displayName"] = displayName;
+            return entry;
+        };
+        QVERIFY(QDir().mkpath(m_shortcutDataDirectory));
+        QVERIFY(JsonStore::save(m_shortcutDataDirectory + "/appvolumehotkeys.json",
+                                QJsonDocument(QJsonArray{hotkey("Chrome", {}), hotkey(chromium.executableId, "Chromium")})));
+        m_shortcuts.reset(KeyboardShortcutManager::instance());
+        m_audio.reset(AudioBridge::instance());
+        AudioManager::instance()->applicationsChanged({chrome, chromium, slimjet});
+        auto* groups = m_audio->groupedApplications();
+        const auto volume = [&](const AudioApplication& app) {
+            return groupIndex(groups, app.executableId).data(GroupedApplicationModel::AverageVolumeRole).toInt();
+        };
+        const QJsonArray listed = m_shortcuts->appVolumeHotkeysJson();
+        QCOMPARE(listed.size(), 2);
+        QCOMPARE(listed[0].toObject().value("displayName").toString(), QString("Chrome"));
+        QCOMPARE(listed[0].toObject().value("executablePath").toString(), QString());
+        QCOMPARE(listed[1].toObject().value("displayName").toString(), QString("Chromium"));
+        QCOMPARE(listed[1].toObject().value("executablePath").toString(), chromium.executableId);
+        QVERIFY(m_shortcuts->hasAppVolumeHotkey(chromium.executableId));
+        QVERIFY(!m_shortcuts->hasAppVolumeHotkey(chrome.executableId));
+
+        // The legacy hotkey controls installations without their own hotkey.
+        emit m_shortcuts->appVolumeHotkeyPressed("Chrome", true, 10);
+        QCOMPARE(volume(chrome), 60);
+        QCOMPARE(volume(slimjet), 60);
+        QCOMPARE(volume(chromium), 50);
+        // The installation hotkey controls exactly that installation.
+        emit m_shortcuts->appVolumeHotkeyPressed(chromium.executableId, false, 10);
+        QCOMPARE(volume(chromium), 40);
+        QCOMPARE(volume(chrome), 60);
+        QCOMPARE(volume(slimjet), 60);
     }
 #endif
 #ifdef QONTROLPANEL_LANGUAGE_TESTS
@@ -2011,6 +2286,160 @@ private slots:
         QCOMPARE(indices.index("player", "two"), 1);
         indices.update({});
         QCOMPARE(indices.index("player", "two"), -1);
+    }
+    void applicationIdentityNormalizesPaths_data()
+    {
+        QTest::addColumn<QString>("path");
+        QTest::addColumn<QString>("expected");
+        const QString expected = "c:/program files/google/chrome/application/chrome.exe";
+        QTest::newRow("native") << chromePath << expected;
+        QTest::newRow("case") << QString("c:\\PROGRAM FILES\\google\\CHROME\\Application\\Chrome.EXE") << expected;
+        QTest::newRow("forward-separators") << QString("C:/Program Files/Google/Chrome/Application/chrome.exe") << expected;
+        QTest::newRow("mixed-repeated-separators")
+            << QString("C:\\\\Program Files//Google\\/Chrome\\Application\\chrome.exe") << expected;
+        QTest::newRow("extended-length") << QString("\\\\?\\") + chromePath << expected;
+        QTest::newRow("nt-prefix") << QString("\\??\\") + chromePath << expected;
+        QTest::newRow("whitespace") << QString("  ") + chromePath + "  " << expected;
+        QTest::newRow("unc") << QString("\\\\Server\\Apps\\chrome.exe") << QString("//server/apps/chrome.exe");
+        QTest::newRow("extended-unc") << QString("\\\\?\\UNC\\Server\\Apps\\chrome.exe")
+                                     << QString("//server/apps/chrome.exe");
+        QTest::newRow("empty") << QString() << QString();
+    }
+    void applicationIdentityNormalizesPaths()
+    {
+        QFETCH(QString, path);
+        QFETCH(QString, expected);
+        QCOMPARE(ApplicationIdentity::normalizePath(path), expected);
+        if (!expected.isEmpty()) {
+            QCOMPARE(ApplicationIdentity::forSession(path, "Google Chrome"), expected);
+            QVERIFY(ApplicationIdentity::isPath(expected));
+            QVERIFY(ApplicationIdentity::isIdentity(expected));
+            QCOMPARE(ApplicationIdentity::storedKey(path), expected);
+        }
+    }
+    void applicationIdentityFallbacksAndClassification()
+    {
+        // Same basename, different installation directories: distinct identities.
+        QVERIFY(ApplicationIdentity::forSession(chromePath, "Google Chrome")
+                != ApplicationIdentity::forSession(chromiumPath, "Chromium"));
+        // Without a path, the session display name is the stable fallback.
+        QCOMPARE(ApplicationIdentity::forSession({}, "  Elevated Player "), QString("session:elevated player"));
+        QCOMPARE(ApplicationIdentity::forSession({}, "Elevated Player"),
+                 ApplicationIdentity::forSession(QString("   "), "ELEVATED PLAYER"));
+        QCOMPARE(ApplicationIdentity::forSession({}, {}), QString());
+        QCOMPARE(ApplicationIdentity::forSession({}, "AC/DC Player"), QString("session:ac/dc player"));
+        QVERIFY(!ApplicationIdentity::isPath("session:ac/dc player"));
+        QVERIFY(ApplicationIdentity::isIdentity("session:ac/dc player"));
+        QCOMPARE(ApplicationIdentity::storedKey("Session:AC/DC Player"), QString("session:ac/dc player"));
+        // System sounds keep a fixed identity independent of the UI language.
+        QVERIFY(ApplicationIdentity::isIdentity(ApplicationIdentity::systemSounds()));
+        QVERIFY(!ApplicationIdentity::isPath(ApplicationIdentity::systemSounds()));
+        // Legacy basename keys are never identities.
+        for (const QString& legacy : {"chrome", "Chrome", "System sounds", "my.app"}) {
+            QVERIFY(!ApplicationIdentity::isIdentity(ApplicationIdentity::storedKey(legacy)));
+            QCOMPARE(ApplicationIdentity::storedKey(legacy), ApplicationIdentity::legacyKey(legacy));
+        }
+    }
+    void pathRulesTakePrecedenceOverLegacyRules()
+    {
+        const QString chrome = ApplicationIdentity::normalizePath(chromePath);
+        const QString chromium = ApplicationIdentity::normalizePath(chromiumPath);
+        QSet<QString> rules{"chrome"};
+        const auto resolve = [&](const QString& identity, const QString& executableName) {
+            return ApplicationIdentity::resolveRuleKey(identity, executableName,
+                                                       [&](const QString& key) { return rules.contains(key); });
+        };
+        // An ambiguous legacy rule applies to every installation with that basename.
+        QCOMPARE(resolve(chrome, "Chrome"), QString("chrome"));
+        QCOMPARE(resolve(chromium, "Chrome"), QString("chrome"));
+        QCOMPARE(resolve(chrome, "Firefox"), QString());
+        // An exact rule wins for its installation only.
+        rules.insert(chromium);
+        QCOMPARE(resolve(chromium, "Chrome"), chromium);
+        QCOMPARE(resolve(chrome, "Chrome"), QString("chrome"));
+        // Identity-like names are not treated as legacy rules.
+        rules.insert(ApplicationIdentity::systemSounds());
+        QCOMPARE(resolve(QString(), ApplicationIdentity::systemSounds()), QString());
+        QCOMPARE(resolve(ApplicationIdentity::systemSounds(), "System sounds"), ApplicationIdentity::systemSounds());
+        rules.remove("chrome");
+        QCOMPARE(resolve(chrome, "Chrome"), QString());
+    }
+    void sameBasenameInstallationsKeepIndependentStreamIndexes()
+    {
+        const QString chrome = ApplicationIdentity::normalizePath(chromePath);
+        const QString chromium = ApplicationIdentity::normalizePath(chromiumPath);
+        SessionIndices indices;
+        indices.update({{chromium, "chromium-a"}, {chrome, "chrome-a"}, {chrome, "chrome-b"}});
+        QCOMPARE(indices.index(chrome, "chrome-a"), 0);
+        QCOMPARE(indices.index(chrome, "chrome-b"), 1);
+        QCOMPARE(indices.index(chromium, "chromium-a"), 0);
+        // Sessions appearing in, or leaving, one installation do not renumber the other.
+        indices.update({{chromium, "chromium-b"}, {chromium, "chromium-a"}, {chrome, "chrome-b"}});
+        QCOMPARE(indices.index(chrome, "chrome-b"), 1);
+        QCOMPARE(indices.index(chrome, "chrome-a"), -1);
+        QCOMPARE(indices.index(chromium, "chromium-a"), 0);
+        QCOMPARE(indices.index(chromium, "chromium-b"), 1);
+        indices.update({{chrome, "chrome-c"}, {chrome, "chrome-b"}, {chromium, "chromium-b"}});
+        QCOMPARE(indices.index(chrome, "chrome-c"), 0);
+        QCOMPARE(indices.index(chrome, "chrome-b"), 1);
+        QCOMPARE(indices.index(chromium, "chromium-b"), 1);
+        QCOMPARE(indices.index(chromium, "chromium-a"), -1);
+    }
+    void groupedModelTargetsOneInstallation()
+    {
+        GroupedApplicationModel groups;
+        QAbstractItemModelTester tester(&groups, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        ApplicationGroup chrome;
+        chrome.executableId = ApplicationIdentity::normalizePath(chromePath);
+        chrome.executableName = "Chrome";
+        chrome.displayName = "Google Chrome";
+        chrome.averageVolume = 50;
+        ApplicationGroup chromium = chrome;
+        chromium.executableId = ApplicationIdentity::normalizePath(chromiumPath);
+        chromium.displayName = "Chromium";
+        groups.setGroups({chromium, chrome});
+        QCOMPARE(groups.rowCount(), 2);
+        QSignalSpy resets(&groups, &QAbstractItemModel::modelReset);
+        QSignalSpy changed(&groups, &QAbstractItemModel::dataChanged);
+        QPersistentModelIndex chromeRow(groupIndex(&groups, chrome.executableId));
+        QPersistentModelIndex chromiumRow(groupIndex(&groups, chromium.executableId));
+        QVERIFY(chromeRow.isValid() && chromiumRow.isValid());
+
+        groups.updateGroupVolume(chrome.executableId, 20);
+        groups.updateGroupMute(chromium.executableId, true, true);
+        groups.updateGroupAudioLevel(chrome.executableId, 70);
+        QCOMPARE(chromeRow.data(GroupedApplicationModel::AverageVolumeRole).toInt(), 20);
+        QCOMPARE(chromiumRow.data(GroupedApplicationModel::AverageVolumeRole).toInt(), 50);
+        QVERIFY(chromiumRow.data(GroupedApplicationModel::AllMutedRole).toBool());
+        QVERIFY(!chromeRow.data(GroupedApplicationModel::AnyMutedRole).toBool());
+        QCOMPARE(chromeRow.data(GroupedApplicationModel::AverageAudioLevelRole).toInt(), 70);
+        QCOMPARE(chromiumRow.data(GroupedApplicationModel::AverageAudioLevelRole).toInt(), 0);
+        QCOMPARE(changed.size(), 3);
+        for (const auto& signal : changed)
+            QCOMPARE(signal.at(0).toModelIndex(), signal.at(1).toModelIndex());
+        // A basename is not a group key.
+        groups.updateGroupVolume("Chrome", 90);
+        QCOMPARE(changed.size(), 3);
+
+        // Data-only snapshots with unchanged identities keep rows and indexes.
+        chrome.averageVolume = 30;
+        groups.setGroups({chromium, chrome});
+        QCOMPARE(resets.size(), 0);
+        QVERIFY(chromeRow.isValid());
+        QCOMPARE(chromeRow.data(GroupedApplicationModel::AverageVolumeRole).toInt(), 30);
+
+        // Equal display names sort by identity, so repeated snapshots keep row identity.
+        ApplicationModel applications;
+        auto first = testSession("chrome-session", "Browser", chromePath);
+        auto second = testSession("chromium-session", "Browser", chromiumPath);
+        applications.setApplications({first, second});
+        QSignalSpy applicationResets(&applications, &QAbstractItemModel::modelReset);
+        applications.setApplications({second, first});
+        QCOMPARE(applicationResets.size(), 0);
+        QCOMPARE(applications.data(applications.index(0, 0), ApplicationModel::ExecutableIdRole).toString(),
+                 ApplicationIdentity::normalizePath(chromePath));
+        QCOMPARE(applications.data(applications.index(1, 0), ApplicationModel::ExecutablePathRole).toString(),
+                 chromiumPath);
     }
     void deviceSnapshotsNotifyAndFilter_data()
     {

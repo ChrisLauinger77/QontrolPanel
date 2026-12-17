@@ -54,13 +54,15 @@ ColumnLayout {
                         required property var modelData
                         required property int index
                         width: parent.width
-                        title: hotkeyCard.modelData.executableName
+                        title: hotkeyCard.modelData.displayName || hotkeyCard.modelData.executableName
+                        // Installation-specific hotkeys show their executable path.
                         description: qsTr("Up %1  Down %2%3")
                                      .arg(Context.getShortcutText(hotkeyCard.modelData.volumeUpModifiers, hotkeyCard.modelData.volumeUpKey))
                                      .arg(Context.getShortcutText(hotkeyCard.modelData.volumeDownModifiers, hotkeyCard.modelData.volumeDownKey))
                                      .arg(hotkeyCard.modelData.volumeStepSize > 0
                                           ? "  " + qsTr("(Step: %1)").arg(hotkeyCard.modelData.volumeStepSize)
                                           : "")
+                                     + (hotkeyCard.modelData.executablePath ? "\n" + hotkeyCard.modelData.executablePath : "")
 
                         additionalControl: Button {
                             text: qsTr("Remove")
@@ -86,6 +88,7 @@ ColumnLayout {
             property int volDownKey: Qt.Key_unknown
             property int volDownMods: 0
             property string selectedApp: ""
+            property string selectedAppName: ""
             property bool capturingUp: false
             property bool capturingDown: false
             property int customStepSize: 2
@@ -97,6 +100,7 @@ ColumnLayout {
                 volDownKey = Qt.Key_unknown
                 volDownMods = 0
                 selectedApp = ""
+                selectedAppName = ""
                 capturingUp = false
                 capturingDown = false
                 customStepSize = 2
@@ -123,11 +127,12 @@ ColumnLayout {
                     Layout.fillWidth: true
                     model: AudioBridge.groupedApplications
                     textRole: "displayName"
-                    valueRole: "executableName"
+                    valueRole: "executableId"
                     onCurrentIndexChanged: {
                         if (currentIndex >= 0) {
                             Qt.callLater(function() {
                                 addHotkeyDialog.selectedApp = appComboBox.currentValue
+                                addHotkeyDialog.selectedAppName = appComboBox.currentText
                             })
                         }
                     }
@@ -305,7 +310,8 @@ ColumnLayout {
                                 addHotkeyDialog.volUpMods,
                                 addHotkeyDialog.volDownKey,
                                 addHotkeyDialog.volDownMods,
-                                addHotkeyDialog.customStepSize
+                                addHotkeyDialog.customStepSize,
+                                addHotkeyDialog.selectedAppName
                             )) {
                                 addHotkeyDialog.close()
                             }

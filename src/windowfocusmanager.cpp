@@ -1,4 +1,5 @@
 #include "jsonstore.h"
+#include "applicationidentity.h"
 #include "windowfocusmanager.h"
 #include <QStandardPaths>
 #include <QDir>
@@ -41,7 +42,7 @@ void WindowFocusManager::startMonitoring()
     if (m_winEventHook) {
         m_isMonitoring = true;
         QMetaObject::invokeMethod(
-            this, [this] { onApplicationFocusChanged(getExecutableNameFromHwnd(GetForegroundWindow()), true); },
+            this, [this] { onApplicationFocusChanged(getApplicationIdFromHwnd(GetForegroundWindow()), true); },
             Qt::QueuedConnection);
     } else {
         LOG_CRITICAL("WindowFocusManager",
@@ -70,21 +71,21 @@ void CALLBACK WindowFocusManager::WinEventProc(HWINEVENTHOOK hWinEventHook, DWOR
         return;
     }
 
-    QString executableName = s_instance->getExecutableNameFromHwnd(hwnd);
+    QString executableId = s_instance->getApplicationIdFromHwnd(hwnd);
 
     // Emit signal asynchronously to main thread
     QMetaObject::invokeMethod(s_instance, "onApplicationFocusChanged", Qt::QueuedConnection,
-                              Q_ARG(QString, executableName), Q_ARG(bool, true));
+                              Q_ARG(QString, executableId), Q_ARG(bool, true));
 }
 
-QString WindowFocusManager::getExecutableNameFromHwnd(HWND hwnd)
+QString WindowFocusManager::getApplicationIdFromHwnd(HWND hwnd)
 {
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
-    return getExecutableNameFromPid(pid);
+    return getApplicationIdFromPid(pid);
 }
 
-QString WindowFocusManager::getExecutableNameFromPid(DWORD pid)
+QString WindowFocusManager::getApplicationIdFromPid(DWORD pid)
 {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!process)
@@ -93,14 +94,14 @@ QString WindowFocusManager::getExecutableNameFromPid(DWORD pid)
     DWORD length = 32768;
     const bool success = QueryFullProcessImageNameW(process, 0, path, &length);
     CloseHandle(process);
-    return success ? QFileInfo(QString::fromWCharArray(path, length)).completeBaseName().toCaseFolded() : QString{};
+    return success ? ApplicationIdentity::normalizePath(QString::fromWCharArray(path, length)) : QString{};
 }
 
-void WindowFocusManager::onApplicationFocusChanged(const QString& executableName, bool hasFocus)
+void WindowFocusManager::onApplicationFocusChanged(const QString& executableId, bool hasFocus)
 {
     if (!hasFocus)
         return;
-    const QString key = executableName.toCaseFolded();
+    const QString key = executableId;
     if (m_currentFocusedApp == key)
         return;
     const QString previous = m_currentFocusedApp;
@@ -110,29 +111,37 @@ void WindowFocusManager::onApplicationFocusChanged(const QString& executableName
     emit applicationFocusChanged(key, true);
 }
 
-bool WindowFocusManager::isApplicationMutedInBackground(const QString& executableName) const
+bool WindowFocusManager::isApplicationMutedInBackground(const QString& executableId, const QString& executableName) const
 {
-    return m_backgroundMutedApps.contains(executableName.toCaseFolded());
+    if (ApplicationIdentity::isIdentity(executableId) && m_backgroundMutedApps.contains("!" + executableId))
+        return false;
+    return !ApplicationIdentity::resolveRuleKey(executableId, executableName, [this](const QString& key) {
+        return m_backgroundMutedApps.contains(key);
+    }).isEmpty();
 }
 
-bool WindowFocusManager::setApplicationMutedInBackground(const QString& executableName, bool muted)
+bool WindowFocusManager::setApplicationMutedInBackground(const QString& executableId, const QString& executableName,
+                                                         bool muted)
 {
-    if (isApplicationMutedInBackground(executableName) == muted)
+    if (!ApplicationIdentity::isIdentity(executableId))
+        return false;
+    if (isApplicationMutedInBackground(executableId, executableName) == muted)
         return true;
+    // Only this installation changes. A legacy basename rule keeps applying to
+    // other installations, so disabling it here records an exception instead.
     auto candidate = m_backgroundMutedApps;
-    if (muted)
-        candidate.insert(executableName.toCaseFolded());
-    else
-        candidate.remove(executableName.toCaseFolded());
+    candidate.remove(executableId);
+    candidate.remove("!" + executableId);
+    const QString legacy = ApplicationIdentity::legacyKey(executableName);
+    const bool legacyMuted = !ApplicationIdentity::isIdentity(legacy) && candidate.contains(legacy);
+    if (muted && !legacyMuted)
+        candidate.insert(executableId);
+    else if (!muted && legacyMuted)
+        candidate.insert("!" + executableId);
     if (!saveSettings(candidate))
         return false;
     m_backgroundMutedApps = candidate;
     return true;
-}
-
-QStringList WindowFocusManager::getBackgroundMutedApplications() const
-{
-    return m_backgroundMutedApps.values();
 }
 
 void WindowFocusManager::loadSettings()
@@ -147,7 +156,11 @@ void WindowFocusManager::loadSettings()
 
     m_backgroundMutedApps.clear();
     for (const QJsonValue& value : mutedAppsArray) {
-        m_backgroundMutedApps.insert(value.toString().toCaseFolded());
+        const QString entry = value.toString().trimmed();
+        if (entry.startsWith('!'))
+            m_backgroundMutedApps.insert("!" + ApplicationIdentity::storedKey(entry.mid(1)));
+        else
+            m_backgroundMutedApps.insert(ApplicationIdentity::storedKey(entry));
     }
 }
 

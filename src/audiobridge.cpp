@@ -1,4 +1,5 @@
 #include "jsonstore.h"
+#include "applicationidentity.h"
 #include "audiobridge.h"
 #include "audiomanager.h"
 #include "audiomodels.h"
@@ -7,6 +8,7 @@
 #include "logmanager.h"
 #include <QDebug>
 #include <QQmlContext>
+#include <algorithm>
 
 AudioBridge* AudioBridge::m_instance = nullptr;
 
@@ -136,24 +138,25 @@ AudioBridge* AudioBridge::create(QQmlEngine *qmlEngine, QJSEngine *jsEngine)
 }
 
 // Grouped application methods
-ExecutableSessionModel* AudioBridge::getSessionsForExecutable(const QString& executableName)
+ExecutableSessionModel* AudioBridge::getSessionsForExecutable(const QString& executableId)
 {
-    if (!m_sessionModels.contains(executableName)) {
-        m_sessionModels[executableName] = new ExecutableSessionModel(this);
+    if (!m_sessionModels.contains(executableId)) {
+        m_sessionModels[executableId] = new ExecutableSessionModel(this);
     }
 
-    ExecutableSessionModel* model = m_sessionModels[executableName];
+    ExecutableSessionModel* model = m_sessionModels[executableId];
 
-    // Find sessions for this executable
+    // Find sessions for this application identity
     QList<AudioApplication> sessions;
     for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
         QModelIndex index = m_applicationModel->index(i, 0);
-        QString appExecutableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
-
-        if (appExecutableName == executableName) {
+        if (m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId) {
             AudioApplication app;
             app.id = m_applicationModel->data(index, ApplicationModel::IdRole).toString();
-            app.executableName = appExecutableName;
+            app.executableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
+            app.executableId = executableId;
+            app.executablePath = m_applicationModel->data(index, ApplicationModel::ExecutablePathRole).toString();
+            app.isSystemSounds = m_applicationModel->data(index, ApplicationModel::IsSystemSoundsRole).toBool();
             app.iconPath = m_applicationModel->data(index, ApplicationModel::IconPathRole).toString();
             app.volume = m_applicationModel->data(index, ApplicationModel::VolumeRole).toInt();
             app.isMuted = m_applicationModel->data(index, ApplicationModel::IsMutedRole).toBool();
@@ -177,17 +180,15 @@ ExecutableSessionModel* AudioBridge::getSessionsForExecutable(const QString& exe
     return model;
 }
 
-void AudioBridge::setExecutableVolume(const QString& executableName, int volume)
+void AudioBridge::setExecutableVolume(const QString& executableId, int volume)
 {
     // Temporarily disable individual update signals to avoid loops
     bool wasBlocked = blockSignals(true);
 
-    // Set volume for all UNLOCKED sessions of this executable
+    // Set volume for all UNLOCKED sessions of this application identity
     for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
         QModelIndex index = m_applicationModel->index(i, 0);
-        QString appExecutableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
-
-        if (appExecutableName == executableName) {
+        if (m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId) {
             QString appId = m_applicationModel->data(index, ApplicationModel::IdRole).toString();
             QString originalName = m_applicationModel->data(index, ApplicationModel::NameRole).toString();
             int streamIndex = m_applicationModel->data(index, ApplicationModel::StreamIndexRole).toInt();
@@ -203,31 +204,28 @@ void AudioBridge::setExecutableVolume(const QString& executableName, int volume)
 
     // Update the grouped model to show the volume we just set (for unlocked streams)
     // This way the slider shows the volume that will be applied to unlocked streams
-    m_groupedApplicationModel->updateGroupVolume(executableName, volume);
+    m_groupedApplicationModel->updateGroupVolume(executableId, volume);
 
     // Update session model with actual current volumes
-    if (m_sessionModels.contains(executableName)) {
+    if (m_sessionModels.contains(executableId)) {
         for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
             QModelIndex index = m_applicationModel->index(i, 0);
-            QString appExecutableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
-
-            if (appExecutableName == executableName) {
+            if (m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId) {
                 QString appId = m_applicationModel->data(index, ApplicationModel::IdRole).toString();
                 int currentVolume = m_applicationModel->data(index, ApplicationModel::VolumeRole).toInt();
-                m_sessionModels[executableName]->updateSessionVolume(appId, currentVolume);
+                m_sessionModels[executableId]->updateSessionVolume(appId, currentVolume);
             }
         }
     }
 }
 
-int AudioBridge::getExecutableVolume(const QString& executableName) const
+int AudioBridge::getExecutableVolume(const QString& executableId) const
 {
     int totalVolume = 0;
     int count = 0;
     for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
         QModelIndex index = m_applicationModel->index(i, 0);
-        QString appExeName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
-        if (appExeName == executableName) {
+        if (m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId) {
             totalVolume += m_applicationModel->data(index, ApplicationModel::VolumeRole).toInt();
             count++;
         }
@@ -237,39 +235,51 @@ int AudioBridge::getExecutableVolume(const QString& executableName) const
 
 void AudioBridge::onAppVolumeHotkeyPressed(const QString &executableName, bool volumeUp, int volumeStepSize)
 {
-    int currentVolume = getExecutableVolume(executableName);
-    if (currentVolume < 0) return;
+    // An identity hotkey controls one installation. A legacy basename hotkey
+    // controls every installation with that basename that has no hotkey of its own.
+    const QString key = ApplicationIdentity::storedKey(executableName);
+    QStringList targets;
+    for (const auto& group : m_groupedApplicationModel->getGroups()) {
+        if (ApplicationIdentity::isIdentity(key)) {
+            if (group.executableId == key)
+                targets.append(group.executableId);
+        } else if (ApplicationIdentity::legacyKey(group.executableName) == key
+                   && !KeyboardShortcutManager::instance()->hasAppVolumeHotkey(group.executableId)) {
+            targets.append(group.executableId);
+        }
+    }
 
-    int step = (volumeStepSize > 0) ? volumeStepSize : UserSettings::instance()->sliderWheelSensivity();
-    int newVolume = volumeUp ? qMin(100, currentVolume + step) : qMax(0, currentVolume - step);
-    setExecutableVolume(executableName, newVolume);
+    const int step = (volumeStepSize > 0) ? volumeStepSize : UserSettings::instance()->sliderWheelSensivity();
+    for (const QString& executableId : targets) {
+        const int currentVolume = getExecutableVolume(executableId);
+        if (currentVolume < 0)
+            continue;
+        const int newVolume = volumeUp ? qMin(100, currentVolume + step) : qMax(0, currentVolume - step);
+        setExecutableVolume(executableId, newVolume);
+    }
 }
 
-void AudioBridge::setExecutableMute(const QString& executableName, bool muted)
+void AudioBridge::setExecutableMute(const QString& executableId, bool muted)
 {
-    // Set mute for all sessions of this executable
+    // Set mute for all sessions of this application identity
     for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
         QModelIndex index = m_applicationModel->index(i, 0);
-        QString appExecutableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
-
-        if (appExecutableName == executableName) {
+        if (m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId) {
             QString appId = m_applicationModel->data(index, ApplicationModel::IdRole).toString();
             setApplicationMute(appId, muted);
         }
     }
 
     // Update grouped model in place
-    m_groupedApplicationModel->updateGroupMute(executableName, muted, muted);
+    m_groupedApplicationModel->updateGroupMute(executableId, muted, muted);
 
     // Update session model
-    if (m_sessionModels.contains(executableName)) {
+    if (m_sessionModels.contains(executableId)) {
         for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
             QModelIndex index = m_applicationModel->index(i, 0);
-            QString appExecutableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
-
-            if (appExecutableName == executableName) {
+            if (m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId) {
                 QString appId = m_applicationModel->data(index, ApplicationModel::IdRole).toString();
-                m_sessionModels[executableName]->updateSessionMute(appId, muted);
+                m_sessionModels[executableId]->updateSessionMute(appId, muted);
             }
         }
     }
@@ -283,6 +293,8 @@ void AudioBridge::updateGroupedApplications()
         QModelIndex index = m_applicationModel->index(i, 0);
 
         QString executableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
+        QString executableId = m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString();
+        QString executablePath = m_applicationModel->data(index, ApplicationModel::ExecutablePathRole).toString();
         QString name = m_applicationModel->data(index, ApplicationModel::NameRole).toString();
         QString iconPath = m_applicationModel->data(index, ApplicationModel::IconPathRole).toString();
         int volume = m_applicationModel->data(index, ApplicationModel::VolumeRole).toInt();
@@ -295,18 +307,22 @@ void AudioBridge::updateGroupedApplications()
         app.id = appId;
         app.name = name;
         app.executableName = executableName;
+        app.executableId = executableId;
+        app.executablePath = executablePath;
         app.iconPath = iconPath;
         app.volume = volume;
         app.isMuted = muted;
         app.streamIndex = streamIndex;
         app.isSystemSounds = isSystemSounds;
 
-        if (!groups.contains(executableName)) {
+        if (!groups.contains(executableId)) {
             ApplicationGroup group;
+            group.executableId = executableId;
+            group.executablePath = executablePath;
             group.executableName = executableName;
 
             // Use custom name if available, otherwise try to get the proper display name
-            QString customName = getCustomExecutableName(executableName);
+            QString customName = getCustomExecutableName(executableId, executableName);
             if (customName == executableName) {
                 // No custom name set, trying to get proper display name
                 QString properDisplayName = getDisplayNameForApplication(name, streamIndex);
@@ -318,9 +334,9 @@ void AudioBridge::updateGroupedApplications()
             group.iconPath = iconPath;
             group.isSystemSounds = isSystemSounds;
             group.sessions.append(app);
-            groups[executableName] = group;
+            groups[executableId] = group;
         } else {
-            groups[executableName].sessions.append(app);
+            groups[executableId].sessions.append(app);
         }
     }
 
@@ -343,20 +359,23 @@ void AudioBridge::updateGroupedApplications()
         groupList.append(group);
     }
 
-    // Sort groups (System sounds last, others alphabetically)
+    // Sort groups (System sounds last, others alphabetically). Installations with
+    // the same display name keep a stable order through their identity.
     std::sort(groupList.begin(), groupList.end(),
               [](const ApplicationGroup& a, const ApplicationGroup& b) {
-                  if (a.isSystemSounds) return false;
-                  if (b.isSystemSounds) return true;
-                  return a.displayName.toLower() < b.displayName.toLower();
+                  if (a.isSystemSounds != b.isSystemSounds) return b.isSystemSounds;
+                  const QString aName = a.displayName.toLower();
+                  const QString bName = b.displayName.toLower();
+                  if (aName != bName) return aName < bName;
+                  return a.executableId < b.executableId;
               });
 
     m_groupedApplicationModel->setGroups(groupList);
 
-    // Update session models for each executable
+    // Update session models for each application identity
     for (const auto& group : groupList) {
-        if (m_sessionModels.contains(group.executableName)) {
-            m_sessionModels[group.executableName]->setSessions(group.sessions);
+        if (m_sessionModels.contains(group.executableId)) {
+            m_sessionModels[group.executableId]->setSessions(group.sessions);
         }
     }
 }
@@ -498,7 +517,8 @@ void AudioBridge::restoreOriginalVolumes()
         }
 
         const QString executableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
-        const int rememberedVolume = rememberVolumes ? rememberedApplicationVolume(executableName) : -1;
+        const QString executableId = m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString();
+        const int rememberedVolume = rememberVolumes ? rememberedApplicationVolume(executableId, executableName) : -1;
         setApplicationVolumeFromPolicy(appId, rememberedVolume >= 0 ? rememberedVolume : restoreVolume);
     }
 }
@@ -511,11 +531,6 @@ void AudioBridge::applyChatMixIfEnabled()
     if (activateChatMix && chatMixEnabled) {
         applyChatMixToApplications(UserSettings::instance()->chatMixValue());
     }
-}
-
-QString AudioBridge::normalizedExecutableName(const QString& executableName)
-{
-    return executableName.trimmed().toCaseFolded();
 }
 
 QString AudioBridge::getApplicationVolumesFilePath() const
@@ -535,9 +550,10 @@ void AudioBridge::loadRememberedApplicationVolumes()
     const QJsonArray entries = document.object().value("applicationVolumes").toArray();
     for (const auto& value : entries) {
         const QJsonObject entry = value.toObject();
-        const QString executableName = normalizedExecutableName(entry.value("executableName").toString());
-        if (!executableName.isEmpty())
-            m_rememberedApplicationVolumes[executableName] = entry.value("volume").toInt();
+        // Keys are application identities or legacy basenames; both are retained.
+        const QString key = ApplicationIdentity::storedKey(entry.value("executableName").toString());
+        if (!key.isEmpty())
+            m_rememberedApplicationVolumes[key] = entry.value("volume").toInt();
     }
 }
 
@@ -566,10 +582,12 @@ void AudioBridge::flushRememberedApplicationVolumes()
         m_rememberedApplicationVolumesDirty = false;
 }
 
-void AudioBridge::rememberApplicationVolume(const QString& executableName, int volume)
+void AudioBridge::rememberApplicationVolume(const QString& executableId, int volume)
 {
-    const QString key = normalizedExecutableName(executableName);
-    if (key.isEmpty())
+    // New values are always installation-specific. Legacy basename entries stay
+    // as the fallback for installations without their own value.
+    const QString key = executableId;
+    if (!ApplicationIdentity::isIdentity(key) || key == ApplicationIdentity::systemSounds())
         return;
     volume = qBound(0, volume, 100);
     if (m_rememberedApplicationVolumes.value(key, -1) == volume) {
@@ -585,19 +603,20 @@ void AudioBridge::rememberCurrentApplicationVolumes(bool onlyMissing)
 {
     QMap<QString, int> volumeSums;
     QMap<QString, int> sessionCounts;
+    QMap<QString, QString> executableNames;
     for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
         const QModelIndex index = m_applicationModel->index(i, 0);
         if (m_applicationModel->data(index, ApplicationModel::IsSystemSoundsRole).toBool())
             continue;
-        const QString key = normalizedExecutableName(
-            m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString());
-        if (key.isEmpty())
+        const QString key = m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString();
+        if (!ApplicationIdentity::isIdentity(key))
             continue;
         volumeSums[key] += m_applicationModel->data(index, ApplicationModel::VolumeRole).toInt();
         ++sessionCounts[key];
+        executableNames[key] = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
     }
     for (auto it = volumeSums.cbegin(); it != volumeSums.cend(); ++it) {
-        if (!onlyMissing || rememberedApplicationVolume(it.key()) < 0)
+        if (!onlyMissing || rememberedApplicationVolume(it.key(), executableNames.value(it.key())) < 0)
             rememberApplicationVolume(it.key(), it.value() / sessionCounts.value(it.key()));
     }
 }
@@ -613,10 +632,10 @@ void AudioBridge::applyRememberedApplicationVolumes(const QList<AudioApplication
     for (const auto& application : applications) {
         if (application.isSystemSounds || previousSessionIds.contains(application.id))
             continue;
-        const int rememberedVolume = rememberedApplicationVolume(application.executableName);
+        const int rememberedVolume = rememberedApplicationVolume(application.executableId, application.executableName);
         if (chatMixActive) {
             if (rememberedVolume < 0)
-                rememberApplicationVolume(application.executableName, application.volume);
+                rememberApplicationVolume(application.executableId, application.volume);
             continue;
         }
         if (rememberedVolume >= 0 && rememberedVolume != application.volume)
@@ -624,9 +643,13 @@ void AudioBridge::applyRememberedApplicationVolumes(const QList<AudioApplication
     }
 }
 
-int AudioBridge::rememberedApplicationVolume(const QString& executableName) const
+int AudioBridge::rememberedApplicationVolume(const QString& executableId, const QString& executableName) const
 {
-    return m_rememberedApplicationVolumes.value(normalizedExecutableName(executableName), -1);
+    const QString identity = ApplicationIdentity::storedKey(executableId);
+    const QString key = ApplicationIdentity::resolveRuleKey(
+        identity, executableName.isEmpty() ? executableId : executableName,
+        [this](const QString& candidate) { return m_rememberedApplicationVolumes.contains(candidate); });
+    return key.isEmpty() ? -1 : m_rememberedApplicationVolumes.value(key, -1);
 }
 
 bool AudioBridge::clearRememberedApplicationVolumes()
@@ -777,12 +800,12 @@ void AudioBridge::onInputMuteChanged(bool muted)
 
 void AudioBridge::onApplicationVolumeChanged(const QString& appId, int volume, bool policyGenerated)
 {
-    QString executableName;
+    QString executableId;
     bool isSystemSounds = false;
     for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
         const QModelIndex index = m_applicationModel->index(i, 0);
         if (m_applicationModel->data(index, ApplicationModel::IdRole).toString() == appId) {
-            executableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
+            executableId = m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString();
             isSystemSounds = m_applicationModel->data(index, ApplicationModel::IsSystemSoundsRole).toBool();
             break;
         }
@@ -790,7 +813,7 @@ void AudioBridge::onApplicationVolumeChanged(const QString& appId, int volume, b
     m_applicationModel->updateApplicationVolume(appId, volume);
     updateGroupForApplication(appId); // Use targeted update instead of full rebuild
     if (!policyGenerated && !isSystemSounds && UserSettings::instance()->rememberApplicationVolumes())
-        rememberApplicationVolume(executableName, volume);
+        rememberApplicationVolume(executableId, volume);
 }
 
 void AudioBridge::onApplicationMuteChanged(const QString& appId, bool muted)
@@ -810,8 +833,11 @@ void AudioBridge::onApplicationsChanged(const QList<AudioApplication>& applicati
         liveIds.insert(app.id);
     m_originalMuteStates.removeIf([&](auto it) { return !liveIds.contains(it.key()); });
     QSet<QString> liveExecutables;
-    for (const auto& app : applications)
-        liveExecutables.insert(app.executableName);
+    QMap<QString, QString> liveExecutableNames;
+    for (const auto& app : applications) {
+        liveExecutables.insert(app.executableId);
+        liveExecutableNames.insert(app.executableId, app.executableName);
+    }
     for (auto it = m_sessionModels.begin(); it != m_sessionModels.end();)
     {
         if (!liveExecutables.contains(it.key()))
@@ -826,9 +852,10 @@ void AudioBridge::onApplicationsChanged(const QList<AudioApplication>& applicati
     m_applicationModel->setApplications(applications);
     updateGroupedApplications(); // Only rebuild when apps are added/removed
 
-    for (const auto& executable : m_windowFocusManager->getBackgroundMutedApplications())
+    for (auto it = liveExecutableNames.cbegin(); it != liveExecutableNames.cend(); ++it)
     {
-        onApplicationFocusChanged(executable, m_windowFocusManager->isFocused(executable));
+        if (m_windowFocusManager->isApplicationMutedInBackground(it.key(), it.value()))
+            applyBackgroundMute(it.key(), m_windowFocusManager->isFocused(it.key()));
     }
     applyRememberedApplicationVolumes(applications, previousSessionIds);
     QTimer::singleShot(0, this, &AudioBridge::applyChatMixIfEnabled);
@@ -904,6 +931,7 @@ void AudioBridge::queueVolumeRestoration()
         QString appId = m_applicationModel->data(index, ApplicationModel::IdRole).toString();
         QString appName = m_applicationModel->data(index, ApplicationModel::NameRole).toString();
         QString executableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
+        QString executableId = m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString();
         int streamIndex = m_applicationModel->data(index, ApplicationModel::StreamIndexRole).toInt();
         bool isSystemSounds = m_applicationModel->data(index, ApplicationModel::IsSystemSoundsRole).toBool();
 
@@ -916,7 +944,7 @@ void AudioBridge::queueVolumeRestoration()
             continue;
         }
 
-        const int rememberedVolume = rememberVolumes ? rememberedApplicationVolume(executableName) : -1;
+        const int rememberedVolume = rememberVolumes ? rememberedApplicationVolume(executableId, executableName) : -1;
         QMetaObject::invokeMethod(worker, "setApplicationVolume", Qt::QueuedConnection, Q_ARG(QString, appId),
                                   Q_ARG(int, rememberedVolume >= 0 ? rememberedVolume : restoreVolume),
                                   Q_ARG(bool, true));
@@ -996,20 +1024,20 @@ void AudioBridge::onInputAudioLevelChanged(int level)
 
 void AudioBridge::updateGroupForApplication(const QString& appId)
 {
-    // Find the executable name for this appId
-    QString executableName;
+    // Find the application identity for this appId
+    QString executableId;
     for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
         QModelIndex index = m_applicationModel->index(i, 0);
         if (m_applicationModel->data(index, ApplicationModel::IdRole).toString() == appId) {
-            executableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
+            executableId = m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString();
             break;
         }
     }
 
-    if (executableName.isEmpty()) return;
+    if (executableId.isEmpty()) return;
 
-    // Update the session model for this executable
-    if (m_sessionModels.contains(executableName)) {
+    // Update the session model for this application identity
+    if (m_sessionModels.contains(executableId)) {
         // Find the session and update it
         for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
             QModelIndex index = m_applicationModel->index(i, 0);
@@ -1017,8 +1045,8 @@ void AudioBridge::updateGroupForApplication(const QString& appId)
                 int volume = m_applicationModel->data(index, ApplicationModel::VolumeRole).toInt();
                 bool muted = m_applicationModel->data(index, ApplicationModel::IsMutedRole).toBool();
 
-                m_sessionModels[executableName]->updateSessionVolume(appId, volume);
-                m_sessionModels[executableName]->updateSessionMute(appId, muted);
+                m_sessionModels[executableId]->updateSessionVolume(appId, volume);
+                m_sessionModels[executableId]->updateSessionMute(appId, muted);
                 break;
             }
         }
@@ -1031,9 +1059,7 @@ void AudioBridge::updateGroupForApplication(const QString& appId)
 
     for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
         QModelIndex index = m_applicationModel->index(i, 0);
-        QString appExecutableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
-
-        if (appExecutableName == executableName) {
+        if (m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId) {
             totalVolume += m_applicationModel->data(index, ApplicationModel::VolumeRole).toInt();
             if (m_applicationModel->data(index, ApplicationModel::IsMutedRole).toBool()) {
                 mutedCount++;
@@ -1048,8 +1074,8 @@ void AudioBridge::updateGroupForApplication(const QString& appId)
         bool allMuted = mutedCount == sessionCount;
 
         // Update the grouped model in place
-        m_groupedApplicationModel->updateGroupVolume(executableName, averageVolume);
-        m_groupedApplicationModel->updateGroupMute(executableName, anyMuted, allMuted);
+        m_groupedApplicationModel->updateGroupVolume(executableId, averageVolume);
+        m_groupedApplicationModel->updateGroupMute(executableId, anyMuted, allMuted);
     }
 }
 
@@ -1173,34 +1199,56 @@ bool AudioBridge::saveAppRenamesToFile(const QList<AppRename>& entries)
     return savePolicyFile(filePath, doc);
 }
 
-QString AudioBridge::getCustomExecutableName(const QString& executableName) const
+const AudioBridge::ExecutableRename* AudioBridge::findExecutableRename(const QString& executableId,
+                                                                      const QString& executableName) const
 {
-    for (const ExecutableRename& rename : m_executableRenames) {
-        if (rename.originalName.compare(executableName, Qt::CaseInsensitive) == 0) {
-            return rename.customName;
+    const auto find = [this](const QString& key) -> const ExecutableRename* {
+        for (const ExecutableRename& rename : m_executableRenames) {
+            if (ApplicationIdentity::storedKey(rename.originalName) == key)
+                return &rename;
         }
-    }
-    return executableName;
+        return nullptr;
+    };
+    return find(ApplicationIdentity::resolveRuleKey(executableId, executableName,
+                                                    [&](const QString& key) { return find(key) != nullptr; }));
 }
 
-bool AudioBridge::setCustomExecutableName(const QString& executableName, const QString& customName)
+QString AudioBridge::getCustomExecutableName(const QString& executableId, const QString& executableName) const
 {
-    if (getCustomExecutableName(executableName) == (customName.isEmpty() ? executableName : customName))
+    const ExecutableRename* rename = findExecutableRename(executableId, executableName);
+    return rename && !rename->customName.isEmpty() ? rename->customName : executableName;
+}
+
+bool AudioBridge::setCustomExecutableName(const QString& executableId, const QString& executableName,
+                                          const QString& customName)
+{
+    if (!ApplicationIdentity::isIdentity(executableId))
+        return false;
+    if (getCustomExecutableName(executableId, executableName) == (customName.isEmpty() ? executableName : customName))
         return true;
+    // Only this installation changes; a legacy basename rule still applies to
+    // other installations. Resetting under such a rule stores an empty override.
     auto candidate = m_executableRenames;
     candidate.removeIf([&](const ExecutableRename& item) {
-        return item.originalName.compare(executableName, Qt::CaseInsensitive) == 0;
+        return ApplicationIdentity::storedKey(item.originalName) == executableId;
     });
+    const QString legacy = ApplicationIdentity::legacyKey(executableName);
+    const bool legacyRenamed = !ApplicationIdentity::isIdentity(legacy)
+        && std::any_of(candidate.cbegin(), candidate.cend(), [&](const ExecutableRename& item) {
+               return ApplicationIdentity::storedKey(item.originalName) == legacy && !item.customName.isEmpty();
+           });
     if (!customName.isEmpty() && customName != executableName)
-        candidate.append(ExecutableRename{executableName, customName});
+        candidate.append(ExecutableRename{executableId, customName});
+    else if (legacyRenamed)
+        candidate.append(ExecutableRename{executableId, QString()});
     if (!saveExecutableRenamesToFile(candidate))
         return false;
     m_executableRenames = candidate;
-    refreshExecutableDisplayName(executableName);
+    refreshExecutableDisplayName();
     return true;
 }
 
-void AudioBridge::refreshExecutableDisplayName(const QString& executableName)
+void AudioBridge::refreshExecutableDisplayName()
 {
     // Update the grouped applications model
     updateGroupedApplications();
@@ -1256,18 +1304,18 @@ void AudioBridge::onApplicationAudioLevelChanged(const QString& appId, int level
 {
     m_applicationAudioLevels[appId] = level;
 
-    // Find which executable this app belongs to
-    QString executableName;
+    // Find which application identity this session belongs to
+    QString executableId;
     for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
         QModelIndex index = m_applicationModel->index(i, 0);
         if (m_applicationModel->data(index, ApplicationModel::IdRole).toString() == appId) {
-            executableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
+            executableId = m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString();
             break;
         }
     }
 
-    if (!executableName.isEmpty()) {
-        updateSingleGroupAudioLevel(executableName);
+    if (!executableId.isEmpty()) {
+        updateSingleGroupAudioLevel(executableId);
     }
 
     emit applicationAudioLevelsChanged();
@@ -1288,16 +1336,14 @@ void AudioBridge::stopApplicationAudioLevelMonitoring()
     AudioManager::instance()->stopApplicationAudioLevelMonitoring();
 }
 
-void AudioBridge::updateSingleGroupAudioLevel(const QString& executableName)
+void AudioBridge::updateSingleGroupAudioLevel(const QString& executableId)
 {
     int maxLevel = 0;
     int sessionCount = 0;
 
     for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
         QModelIndex index = m_applicationModel->index(i, 0);
-        QString appExecutableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
-
-        if (appExecutableName == executableName) {
+        if (m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId) {
             QString appId = m_applicationModel->data(index, ApplicationModel::IdRole).toString();
             int currentLevel = getApplicationAudioLevel(appId);
             maxLevel = qMax(maxLevel, currentLevel);
@@ -1305,7 +1351,7 @@ void AudioBridge::updateSingleGroupAudioLevel(const QString& executableName)
         }
     }
 
-    m_groupedApplicationModel->updateGroupAudioLevel(executableName, maxLevel);
+    m_groupedApplicationModel->updateGroupAudioLevel(executableId, maxLevel);
 }
 
 bool AudioBridge::isApplicationLocked(const QString& originalName, int streamIndex) const
@@ -1650,39 +1696,52 @@ QString AudioBridge::getDisplayIconForDevice(const QString& deviceName, bool isI
     return QString("qrc:/icons/devices/%1.png").arg(iconName);
 }
 
-bool AudioBridge::isApplicationMutedInBackground(const QString& executableName) const
+bool AudioBridge::isApplicationMutedInBackground(const QString& executableId, const QString& executableName) const
 {
-    return m_windowFocusManager->isApplicationMutedInBackground(executableName);
+    return m_windowFocusManager->isApplicationMutedInBackground(executableId, executableName);
 }
 
-bool AudioBridge::setApplicationMutedInBackground(const QString& executableName, bool muted)
+bool AudioBridge::setApplicationMutedInBackground(const QString& executableId, const QString& executableName,
+                                                  bool muted)
 {
-    if (isApplicationMutedInBackground(executableName) == muted)
+    if (!ApplicationIdentity::isIdentity(executableId))
+        return false;
+    if (isApplicationMutedInBackground(executableId, executableName) == muted)
         return true;
-    if (!reportPolicySaveResult(m_windowFocusManager->setApplicationMutedInBackground(executableName, muted)))
+    if (!reportPolicySaveResult(
+            m_windowFocusManager->setApplicationMutedInBackground(executableId, executableName, muted)))
         return false;
     // Rule removal restores owned mute changes only after the removal is durable.
-    applyBackgroundMute(executableName, !muted || m_windowFocusManager->isFocused(executableName));
+    applyBackgroundMute(executableId, !muted || m_windowFocusManager->isFocused(executableId));
     return true;
 }
 
-void AudioBridge::onApplicationFocusChanged(const QString& executableName, bool hasFocus)
+QString AudioBridge::executableNameForId(const QString& executableId) const
 {
-    if (!m_windowFocusManager->isApplicationMutedInBackground(executableName)) {
+    for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
+        const QModelIndex index = m_applicationModel->index(i, 0);
+        if (m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId)
+            return m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
+    }
+    return {};
+}
+
+void AudioBridge::onApplicationFocusChanged(const QString& executableId, bool hasFocus)
+{
+    if (!m_windowFocusManager->isApplicationMutedInBackground(executableId, executableNameForId(executableId))) {
         return;
     }
 
-    applyBackgroundMute(executableName, hasFocus);
+    applyBackgroundMute(executableId, hasFocus);
 }
 
-void AudioBridge::applyBackgroundMute(const QString& executableName, bool hasFocus)
+void AudioBridge::applyBackgroundMute(const QString& executableId, bool hasFocus)
 {
-    // Find all applications with this executable name
+    // Find all sessions of this application identity
     for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
         QModelIndex index = m_applicationModel->index(i, 0);
-        QString appExecutableName = m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
-
-        if (appExecutableName.compare(executableName, Qt::CaseInsensitive) == 0) {
+        if (!executableId.isEmpty()
+            && m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId) {
             QString appId = m_applicationModel->data(index, ApplicationModel::IdRole).toString();
             bool currentMuteState = m_applicationModel->data(index, ApplicationModel::IsMutedRole).toBool();
 

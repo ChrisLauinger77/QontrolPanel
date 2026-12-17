@@ -1,4 +1,5 @@
 #include "audiomanager.h"
+#include "applicationidentity.h"
 #include "workerthreads.h"
 #include "headsetcontrolbridge.h"
 #include "logmanager.h"
@@ -1066,6 +1067,8 @@ void AudioWorker::enumerateApplications()
         IAudioMeterInformation* meterControl;
         QString appId;
         QString executableName;
+        QString executableId;
+        QString executablePath;
         QString finalAppName;
         QString iconPath;
         int volume;
@@ -1203,11 +1206,14 @@ void AudioWorker::enumerateApplications()
         }
         else {
             // Handle regular applications
+            bool pathMayBeTruncated = false;
             HANDLE hProcess = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, processId);
             if (hProcess) {
                 WCHAR exePath[MAX_PATH];
-                if (GetModuleFileNameEx(hProcess, NULL, exePath, MAX_PATH)) {
-                    executablePath = QString::fromWCharArray(exePath);
+                const DWORD pathLength = GetModuleFileNameEx(hProcess, NULL, exePath, MAX_PATH);
+                if (pathLength) {
+                    pathMayBeTruncated = pathLength >= MAX_PATH - 1;
+                    executablePath = QString::fromWCharArray(exePath, pathLength);
                     QFileInfo fileInfo(executablePath);
                     executableName = fileInfo.baseName();
 
@@ -1237,13 +1243,32 @@ void AudioWorker::enumerateApplications()
                 CloseHandle(hProcess);
             }
 
+            // The identity needs the full path even when the process denies VM reads
+            // (for example elevated applications) or the MAX_PATH buffer may have
+            // truncated it. Names and icons keep their previous sources.
+            QString identityPath = executablePath;
+            if (identityPath.isEmpty() || pathMayBeTruncated) {
+                HANDLE limitedProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+                if (limitedProcess) {
+                    std::wstring fullPath(32768, L'\0');
+                    DWORD fullPathLength = static_cast<DWORD>(fullPath.size());
+                    if (QueryFullProcessImageNameW(limitedProcess, 0, fullPath.data(), &fullPathLength))
+                        identityPath = QString::fromWCharArray(fullPath.data(), fullPathLength);
+                    CloseHandle(limitedProcess);
+                }
+            }
+            tempData.executablePath = identityPath;
+            tempData.executableId = ApplicationIdentity::forSession(identityPath, finalAppName);
+
             tempData.appId = tempData.sessionIdentifier;
         }
 
+        if (isSystemSounds)
+            tempData.executableId = ApplicationIdentity::systemSounds();
         tempData.executableName = executableName;
         tempData.finalAppName = finalAppName;
 
-        if (finalAppName.trimmed().isEmpty() || tempData.appId.isEmpty())
+        if (finalAppName.trimmed().isEmpty() || tempData.appId.isEmpty() || tempData.executableId.isEmpty())
         {
             if (tempData.volumeControl)
                 tempData.volumeControl->Release();
@@ -1256,14 +1281,12 @@ void AudioWorker::enumerateApplications()
         tempSessions.append(tempData);
     }
 
+    // Group by application identity so installations sharing a basename stay independent.
     QMap<QString, QList<TempSessionData*>> executableGroups;
 
     for (int i = 0; i < tempSessions.count(); ++i) {
         TempSessionData& tempData = tempSessions[i];
-        if (!executableGroups.contains(tempData.executableName)) {
-            executableGroups[tempData.executableName] = QList<TempSessionData*>();
-        }
-        executableGroups[tempData.executableName].append(&tempData);
+        executableGroups[tempData.executableId].append(&tempData);
     }
 
     for (auto& group : executableGroups) {
@@ -1293,10 +1316,12 @@ void AudioWorker::enumerateApplications()
             app.id = tempData->appId;
             app.name = tempData->finalAppName;
             app.executableName = tempData->executableName;
+            app.executableId = tempData->executableId;
+            app.executablePath = tempData->executablePath;
             app.iconPath = tempData->iconPath;
             app.volume = tempData->volume;
             app.isMuted = tempData->isMuted;
-            app.streamIndex = tempData->isSystemSounds ? 0 : m_streamIndices.index(app.executableName, app.id);
+            app.streamIndex = tempData->isSystemSounds ? 0 : m_streamIndices.index(app.executableId, app.id);
             app.isSystemSounds = tempData->isSystemSounds;
 
             // Cache the volume control
@@ -1332,6 +1357,7 @@ void AudioWorker::enumerateApplications()
         systemApp.id = "system_sounds";
         systemApp.name = "System sounds";
         systemApp.executableName = "System sounds";
+        systemApp.executableId = ApplicationIdentity::systemSounds();
         systemApp.volume = 100; // Default volume
         systemApp.isMuted = m_requestedSystemSoundsMute.value_or(false);
         systemApp.iconPath = "";

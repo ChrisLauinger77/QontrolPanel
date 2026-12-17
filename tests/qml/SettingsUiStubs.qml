@@ -11,7 +11,8 @@ QtObject {
     property bool darkMode: true
     property string lastError: ""
     property var commAppsList: []
-    property var groupedApplications: [{displayName: "Test app", executableName: "test-app"}]
+    property var groupedApplications: [{displayName: "Test app", executableName: "test-app",
+                                        executableId: "c:/test/test-app.exe", executablePath: "C:\\Test\\test-app.exe"}]
     property var appVolumeHotkeys: []
     property bool globalShortcutsSuspended: false
     property int applyCount: 0

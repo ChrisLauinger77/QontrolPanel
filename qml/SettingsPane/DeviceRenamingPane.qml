@@ -107,15 +107,21 @@ ColumnLayout {
                     Layout.fillWidth: true
                     required property var model
                     title: model.displayName || ""
+                    description: model.executablePath || ""
 
                     additionalControl: TextField {
                         width: 325
                         placeholderText: qsTr("Custom name")
-                        text: AudioBridge.getCustomExecutableName(groupAppCard.model.executableName || "")
+                        text: AudioBridge.getCustomExecutableName(groupAppCard.model.executableId || "",
+                                                                  groupAppCard.model.executableName || "")
 
                         onTextEdited: {
-                            if (!AudioBridge.setCustomExecutableName(groupAppCard.model.executableName || "", text)) {
-                                text = Qt.binding(function() { return AudioBridge.getCustomExecutableName(groupAppCard.model.executableName || "") })
+                            if (!AudioBridge.setCustomExecutableName(groupAppCard.model.executableId || "",
+                                                                     groupAppCard.model.executableName || "", text)) {
+                                text = Qt.binding(function() {
+                                    return AudioBridge.getCustomExecutableName(groupAppCard.model.executableId || "",
+                                                                               groupAppCard.model.executableName || "")
+                                })
                             }
                         }
                     }

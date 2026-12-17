@@ -4,6 +4,7 @@ import ChrisLauinger77.QontrolPanel
 Menu {
     id: executableRenameContextMenu
 
+    property string executableId: ""
     property string originalName: ""
     property string currentCustomName: ""
 
@@ -16,7 +17,8 @@ Menu {
         text: qsTr("Reset to Original Name")
         enabled: executableRenameContextMenu.currentCustomName !== executableRenameContextMenu.originalName
         onTriggered: {
-            AudioBridge.setCustomExecutableName(executableRenameContextMenu.originalName, "")
+            AudioBridge.setCustomExecutableName(executableRenameContextMenu.executableId,
+                                                executableRenameContextMenu.originalName, "")
         }
     }
 
@@ -25,11 +27,14 @@ Menu {
     MenuItem {
         text: qsTr("Mute in Background")
         checkable: true
-        checked: AudioBridge.isApplicationMutedInBackground(executableRenameContextMenu.originalName)
+        checked: AudioBridge.isApplicationMutedInBackground(executableRenameContextMenu.executableId,
+                                                            executableRenameContextMenu.originalName)
         onTriggered: {
-            AudioBridge.setApplicationMutedInBackground(executableRenameContextMenu.originalName, checked)
+            AudioBridge.setApplicationMutedInBackground(executableRenameContextMenu.executableId,
+                                                        executableRenameContextMenu.originalName, checked)
             checked = Qt.binding(function() {
-                return AudioBridge.isApplicationMutedInBackground(executableRenameContextMenu.originalName)
+                return AudioBridge.isApplicationMutedInBackground(executableRenameContextMenu.executableId,
+                                                                  executableRenameContextMenu.originalName)
             })
         }
     }
