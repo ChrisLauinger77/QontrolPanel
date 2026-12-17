@@ -1985,6 +1985,40 @@ private slots:
         QCOMPARE(m_audio->rememberedApplicationVolume(chromium.executableId, "Chrome"), 60);
         UserSettings::instance()->setRememberApplicationVolumes(false);
     }
+    void backgroundMuteRestoresSessionsThatStopMatching()
+    {
+        QVERIFY(QDir().mkpath(m_shortcutDataDirectory));
+        const auto chrome = testSession("chrome", "Google Chrome", chromePath, 50);
+        QVERIFY(JsonStore::save(m_shortcutDataDirectory + "/backgroundmute.json",
+                                QJsonDocument(QJsonObject{{"backgroundMutedApps", QJsonArray{chrome.executableId}}})));
+        m_shortcuts.reset(KeyboardShortcutManager::instance());
+        m_audio.reset(AudioBridge::instance());
+        auto* logger = LogManager::instance();
+        const auto logged = [&](const QString& message) {
+            for (const auto& entry : logger->snapshot()) {
+                if (entry.toMap().value("message").toString().contains(message))
+                    return true;
+            }
+            return false;
+        };
+        logger->clearLogs();
+        // The test process is not this browser, so the session is muted in the background.
+        AudioManager::instance()->applicationsChanged({chrome});
+        QVERIFY(logged("Background mute applied session id=chrome"));
+        // The surviving session loses its path and falls back to a path-less identity,
+        // which background mute cannot track. The owned mute change is restored.
+        auto pathless = chrome;
+        pathless.isMuted = true;
+        pathless.executablePath.clear();
+        pathless.executableId = ApplicationIdentity::forSession({}, pathless.name);
+        AudioManager::instance()->applicationsChanged({pathless});
+        QVERIFY(logged("Background mute restored session id=chrome muted=false"));
+        // No later snapshot restores or mutes it again.
+        logger->clearLogs();
+        AudioManager::instance()->applicationsChanged({pathless});
+        QVERIFY(!logged("Background mute restored session id=chrome muted=false"));
+        QVERIFY(!logged("Background mute applied session id=chrome"));
+    }
     void legacyAppVolumeHotkeysYieldToInstallationHotkeys()
     {
         const auto chrome = testSession("chrome", "Google Chrome", chromePath, 50);
@@ -2012,6 +2046,11 @@ private slots:
         };
         // The QML list mirrors the persisted entries, including the optional display name.
         QCOMPARE(m_shortcuts->appVolumeHotkeysJson(), stored);
+        // Saved keys in either separator format are shown as paths; legacy keys are not.
+        QCOMPARE(m_shortcuts->appVolumeHotkeyPath(slimjetPath), slimjetPath);
+        QCOMPARE(m_shortcuts->appVolumeHotkeyPath(chromium.executableId), chromium.executableId);
+        QCOMPARE(m_shortcuts->appVolumeHotkeyPath("Chrome"), QString());
+        QCOMPARE(m_shortcuts->appVolumeHotkeyPath("session:a\\b"), QString());
         QVERIFY(m_shortcuts->hasAppVolumeHotkey(chromium.executableId));
         QVERIFY(m_shortcuts->hasAppVolumeHotkey(slimjet.executableId));
         QVERIFY(!m_shortcuts->hasAppVolumeHotkey(chrome.executableId));

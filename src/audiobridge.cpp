@@ -852,6 +852,14 @@ void AudioBridge::onApplicationsChanged(const QList<AudioApplication>& applicati
     m_applicationModel->setApplications(applications);
     updateGroupedApplications(); // Only rebuild when apps are added/removed
 
+    // A surviving session can stop matching its rule, for example when its identity
+    // falls back to a path-less one. Restore the mute changes this feature owns.
+    for (const auto& app : applications)
+    {
+        if (m_originalMuteStates.contains(app.id)
+            && !m_windowFocusManager->isApplicationMutedInBackground(app.executableId, app.executableName))
+            restoreBackgroundMute(app.id);
+    }
     for (auto it = liveExecutableNames.cbegin(); it != liveExecutableNames.cend(); ++it)
     {
         if (m_windowFocusManager->isApplicationMutedInBackground(it.key(), it.value()))
@@ -1731,6 +1739,14 @@ QString AudioBridge::getExecutablePath(const QString& executableId) const
     return {};
 }
 
+void AudioBridge::restoreBackgroundMute(const QString& appId)
+{
+    const bool originalState = m_originalMuteStates.take(appId);
+    LOG_INFO("AudioBridge", QString("Background mute restored session id=%1 muted=%2")
+                                .arg(appId, originalState ? "true" : "false"));
+    setApplicationMute(appId, originalState);
+}
+
 QString AudioBridge::executableNameForId(const QString& executableId) const
 {
     for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
@@ -1764,15 +1780,13 @@ void AudioBridge::applyBackgroundMute(const QString& executableId, bool hasFocus
                 // Application lost focus - mute it and store original state
                 if (!currentMuteState) {
                     m_originalMuteStates[appId] = false;
+                    LOG_INFO("AudioBridge", QString("Background mute applied session id=%1").arg(appId));
                     setApplicationMute(appId, true);
                 }
             } else {
                 // Application gained focus - restore original state
-                if (m_originalMuteStates.contains(appId)) {
-                    bool originalState = m_originalMuteStates[appId];
-                    setApplicationMute(appId, originalState);
-                    m_originalMuteStates.remove(appId);
-                }
+                if (m_originalMuteStates.contains(appId))
+                    restoreBackgroundMute(appId);
             }
         }
     }

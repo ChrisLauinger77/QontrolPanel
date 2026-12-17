@@ -25,6 +25,13 @@ QtObject {
     function applyChatMixToApplications(value) { applyCount++; appliedVolume = value }
     function restoreOriginalVolumes() { restoreCount++ }
     function clearRememberedApplicationVolumes() { clearRememberedVolumesCount++; return true }
+    // Mirrors KeyboardShortcutManager::appVolumeHotkeyPath for both path separators.
+    function appVolumeHotkeyPath(key) {
+        const trimmed = (key || "").trim()
+        const isPath = (trimmed.indexOf("/") >= 0 || trimmed.indexOf("\\") >= 0)
+                       && !trimmed.toLowerCase().startsWith("session:")
+        return isPath ? trimmed : ""
+    }
     function getExecutablePath(executableId) {
         const app = groupedApplications.find(item => item.executableId === executableId)
         return app ? app.executablePath : ""

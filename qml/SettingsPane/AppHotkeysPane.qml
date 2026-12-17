@@ -51,14 +51,13 @@ ColumnLayout {
 
                     Card {
                         id: hotkeyCard
+                        objectName: "appVolumeHotkeyCard"
                         required property var modelData
                         required property int index
                         width: parent.width
                         // executableName is an application identity or a legacy basename.
-                        readonly property string executablePath: {
-                            const key = hotkeyCard.modelData.executableName || ""
-                            return key.indexOf("/") >= 0 && !key.startsWith("session:") ? key : ""
-                        }
+                        readonly property string executablePath:
+                            KeyboardShortcutManager.appVolumeHotkeyPath(hotkeyCard.modelData.executableName || "")
                         title: hotkeyCard.modelData.displayName || hotkeyCard.modelData.executableName
                         // Installation-specific hotkeys show their executable path.
                         description: qsTr("Up %1  Down %2%3")
@@ -92,8 +91,11 @@ ColumnLayout {
             property int volUpMods: 0
             property int volDownKey: Qt.Key_unknown
             property int volDownMods: 0
-            property string selectedApp: ""
-            property string selectedAppName: ""
+            // Bound to the shown row, so model updates while the dialog is open can never
+            // save an installation other than the one displayed.
+            readonly property string selectedApp: appComboBox.currentIndex >= 0 && appComboBox.currentValue !== undefined
+                                                  ? appComboBox.currentValue : ""
+            readonly property string selectedAppName: appComboBox.currentIndex >= 0 ? appComboBox.currentText : ""
             property bool capturingUp: false
             property bool capturingDown: false
             property int customStepSize: 2
@@ -104,8 +106,6 @@ ColumnLayout {
                 volUpMods = 0
                 volDownKey = Qt.Key_unknown
                 volDownMods = 0
-                selectedApp = ""
-                selectedAppName = ""
                 capturingUp = false
                 capturingDown = false
                 customStepSize = 2
@@ -142,14 +142,6 @@ ColumnLayout {
                         highlighted: appComboBox.highlightedIndex === index
                         text: executablePath ? appComboBox.textAt(index) + "\n" + executablePath
                                              : appComboBox.textAt(index)
-                    }
-                    onCurrentIndexChanged: {
-                        if (currentIndex >= 0) {
-                            Qt.callLater(function() {
-                                addHotkeyDialog.selectedApp = appComboBox.currentValue
-                                addHotkeyDialog.selectedAppName = appComboBox.currentText
-                            })
-                        }
                     }
                 }
 

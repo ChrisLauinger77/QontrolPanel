@@ -1243,6 +1243,10 @@ void AudioWorker::enumerateApplications()
             // truncated it.
             QString identityPath = executablePath;
             if (identityPath.isEmpty() || pathMayBeTruncated) {
+                // A possibly truncated path is never used as an identity: distinct long
+                // paths could share its prefix, and focus tracking reports full paths.
+                // Without a confirmed full path the session uses the path-less fallback.
+                identityPath.clear();
                 HANDLE limitedProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
                 if (limitedProcess) {
                     std::wstring fullPath(32768, L'\0');

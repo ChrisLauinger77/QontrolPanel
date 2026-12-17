@@ -665,8 +665,53 @@ private slots:
         QVERIFY(comboBox->setProperty("currentIndex", 0));
         QTRY_COMPARE(dialog->property("selectedApp").toString(), QString("c:/test/test-app.exe"));
         QVERIFY(findObject(dialog, "text", "C:\\Test\\test-app.exe"));
+
+        // The selected installation exits and another one takes its row while the dialog
+        // is open. The selection must follow the shown row, never a cached identity.
+        QVERIFY(comboBox->setProperty("currentIndex", 1));
+        QTRY_COMPARE(dialog->property("selectedApp").toString(), QString("c:/portable/test-app.exe"));
+        const auto installation = [](const QString& id, const QString& path) {
+            return QVariantMap{{"displayName", "Test app"}, {"executableName", "test-app"},
+                               {"executableId", id}, {"executablePath", path}};
+        };
+        QVERIFY(audio()->setProperty("groupedApplications", QVariantList{
+            installation("c:/test/test-app.exe", "C:\\Test\\test-app.exe"),
+            installation("c:/other/test-app.exe", "C:\\Other\\test-app.exe")}));
+        QTRY_VERIFY(dialog->property("selectedApp").toString() != "c:/portable/test-app.exe");
+        const QString selected = dialog->property("selectedApp").toString();
+        QCOMPARE(selected, comboBox->property("currentValue").toString());
+        QVERIFY(selected == "c:/test/test-app.exe" || selected == "c:/other/test-app.exe");
+        QVERIFY(findObject(dialog, "text", selected == "c:/test/test-app.exe" ? "C:\\Test\\test-app.exe"
+                                                                            : "C:\\Other\\test-app.exe"));
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
         QTRY_VERIFY(!dialog->property("visible").toBool());
+    }
+
+    void savedHotkeysShowNativeExecutablePaths()
+    {
+        QVERIFY(loadPane("AppHotkeysPane"));
+        auto* shortcuts = m_engine->singletonInstance<QObject*>(Module, "KeyboardShortcutManager");
+        QVERIFY(shortcuts);
+        // An installation hotkey saved with Windows separators and a display name.
+        QVERIFY(shortcuts->setProperty("appVolumeHotkeys", QVariantList{QVariantMap{
+            {"executableName", "C:\\Apps\\Player.exe"}, {"displayName", "Player"},
+            {"volumeUpKey", int(Qt::Key_Up)}, {"volumeUpModifiers", int(Qt::ControlModifier)},
+            {"volumeDownKey", int(Qt::Key_Down)}, {"volumeDownModifiers", int(Qt::ControlModifier)},
+            {"volumeStepSize", 0}}}));
+        // Re-find the card on each check; replacing the list recreates delegates.
+        const auto cardShows = [&](const QString& description, bool expected) {
+            auto* card = findVisualItem(qobject_cast<QQuickItem*>(m_pane.get()), "appVolumeHotkeyCard");
+            return card && card->property("title").toString() == "Player"
+                && card->property("description").toString().endsWith(description) == expected;
+        };
+        QTRY_VERIFY(cardShows("\nC:\\Apps\\Player.exe", true));
+        // Legacy basename hotkeys have no path.
+        QVERIFY(shortcuts->setProperty("appVolumeHotkeys", QVariantList{QVariantMap{
+            {"executableName", "Player"}, {"volumeUpKey", int(Qt::Key_Up)}, {"volumeUpModifiers", 0},
+            {"volumeDownKey", int(Qt::Key_Down)}, {"volumeDownModifiers", 0}, {"volumeStepSize", 0}}}));
+        QTRY_VERIFY(cardShows("\nC:\\Apps\\Player.exe", false));
+        auto* legacyCard = findVisualItem(qobject_cast<QQuickItem*>(m_pane.get()), "appVolumeHotkeyCard");
+        QVERIFY(legacyCard && !legacyCard->property("description").toString().contains("\n"));
     }
 
     void overlayPositionBounds_data()

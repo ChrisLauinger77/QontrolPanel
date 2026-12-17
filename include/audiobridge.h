@@ -190,6 +190,7 @@ private:
     bool savePolicyFile(const QString& path, const QJsonDocument& document);
     bool reportPolicySaveResult(bool saved);
     void applyBackgroundMute(const QString& executableId, bool hasFocus);
+    void restoreBackgroundMute(const QString& appId);
     QString executableNameForId(const QString& executableId) const;
 
     int m_outputVolume;
