@@ -53,7 +53,16 @@ public:
             return std::nullopt;
         const Request request{sessionId, muted, ++m_lastId};
         m_pending.insert(sessionId, request);
+        m_lastRequests.insert(sessionId, request.id);
         return request;
+    }
+
+    // A timed retry belongs to the failed request that scheduled it. It may run only
+    // while that request is still the session's newest; any later request, including
+    // a new attempt after a focus change, has its own result and retry budget.
+    bool canRetry(const QString& sessionId, quint64 failedRequestId) const
+    {
+        return m_lastRequests.value(sessionId) == failedRequestId && !m_pending.contains(sessionId);
     }
 
     Result finish(const QString& sessionId, quint64 id, bool succeeded, bool owned)
@@ -104,6 +113,7 @@ public:
         m_owned.removeIf([&](const QString& id) { return !liveSessions.contains(id); });
         m_pending.removeIf([&](auto it) { return !liveSessions.contains(it.key()); });
         m_failures.removeIf([&](auto it) { return !liveSessions.contains(it.key()); });
+        m_lastRequests.removeIf([&](auto it) { return !liveSessions.contains(it.key()); });
     }
 
     // Request IDs keep increasing, so results of cleared requests are never newest.
@@ -112,12 +122,14 @@ public:
         m_owned.clear();
         m_pending.clear();
         m_failures.clear();
+        m_lastRequests.clear();
     }
 
 private:
     quint64 m_lastId = 0;
     QSet<QString> m_owned;
     QHash<QString, Request> m_pending;
+    QHash<QString, quint64> m_lastRequests;
     struct Failure
     {
         bool muted = false;

@@ -2092,25 +2092,37 @@ private slots:
         const auto finish = [&](quint64 requestId, bool succeeded, bool owned) {
             manager->applicationBackgroundMuteFinished(chrome.id, requestId, succeeded, owned);
         };
+        const auto setRule = [&](bool muted) {
+            return m_audio->setApplicationMutedInBackground(chrome.executableId, "Chrome", muted);
+        };
         logger->clearLogs();
         manager->applicationsChanged({chrome}); // Request 1: mute.
         finish(1, false, false);
-        for (int retry = 1; retry <= 3; ++retry) {
-            QTRY_COMPARE(count(retried), retry); // Requests 2 to 4: mute.
-            finish(quint64(retry + 1), false, false);
-        }
+        // Before the first retry fires, turning the rule off and on again acts like focus
+        // returning and leaving: a new attempt. The timer of the earlier failure must not
+        // issue requests for it; only the new attempt's timer retries.
+        QVERIFY(setRule(false)); // Nothing is owned, so nothing is restored.
+        QVERIFY(setRule(true)); // Request 2: mute.
+        finish(2, false, false);
+        QCOMPARE(count(firstAttempt), 2);
+        QTRY_COMPARE(count(retried), 1); // Request 3: mute.
+        QTest::qWait(700);
+        QCOMPARE(count(retried), 1); // The earlier timer did nothing.
+        finish(3, false, false);
+        QTRY_COMPARE(count(retried), 2); // Request 4.
+        finish(4, false, false);
+        QTRY_COMPARE(count(retried), 3); // Request 5.
+        finish(5, false, false);
         QCOMPARE(count(exhausted), 1);
-        QCOMPARE(count(firstAttempt), 1);
         QTest::qWait(700);
         QCOMPARE(count(retried), 3); // No timed retry after the budget is exhausted.
-        // Turning the rule off acts like regaining focus: nothing is owned, so nothing is
-        // restored. Turning it on again is a new mute attempt with a fresh retry budget.
-        QVERIFY(m_audio->setApplicationMutedInBackground(chrome.executableId, "Chrome", false));
-        QVERIFY(m_audio->setApplicationMutedInBackground(chrome.executableId, "Chrome", true)); // Request 5.
-        finish(5, false, false);
-        QCOMPARE(count(firstAttempt), 2);
-        QTRY_COMPARE(count(retried), 4); // Request 6: mute.
-        finish(6, true, true);
+        // Another new attempt starts with a fresh retry budget.
+        QVERIFY(setRule(false));
+        QVERIFY(setRule(true)); // Request 6.
+        finish(6, false, false);
+        QCOMPARE(count(firstAttempt), 3);
+        QTRY_COMPARE(count(retried), 4); // Request 7: mute.
+        finish(7, true, true);
         QCOMPARE(count("Background mute applied to a session"), 1);
         QCOMPARE(count(exhausted), 1);
     }
@@ -2610,6 +2622,22 @@ private slots:
         const auto freshMute = budget.want(other, true, false);
         QVERIFY(freshMute);
         QCOMPARE(budget.finish(other, freshMute->id, false, false).failures, 1);
+
+        // A retry belongs to the failed request that scheduled it. When focus returns
+        // and leaves again before the timer fires, only the new attempt may retry.
+        BackgroundMuteTracker overlap;
+        const auto earlier = overlap.want(other, true, false);
+        overlap.finish(other, earlier->id, false, false);
+        QVERIFY(overlap.canRetry(other, earlier->id));
+        QVERIFY(!overlap.want(other, false, false)); // Focus returns; nothing to restore.
+        const auto later = overlap.want(other, true, false); // Focus leaves again.
+        QVERIFY(!overlap.canRetry(other, earlier->id));
+        QVERIFY(!overlap.canRetry(other, later->id)); // Still pending.
+        QCOMPARE(overlap.finish(other, later->id, false, false).failures, 1);
+        QVERIFY(!overlap.canRetry(other, earlier->id));
+        QVERIFY(overlap.canRetry(other, later->id));
+        overlap.retain({});
+        QVERIFY(!overlap.canRetry(other, later->id));
 
         // Departed sessions are forgotten; results of cleared requests are never newest.
         BackgroundMuteTracker lifetime;

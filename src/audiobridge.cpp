@@ -1774,7 +1774,9 @@ void AudioBridge::onApplicationBackgroundMuteFinished(const QString& appId, quin
     LOG_WARN("AudioBridge", QString("Background mute request failed for a session; retrying (attempt %1 of %2)")
                                 .arg(result.failures)
                                 .arg(maxRetries));
-    QTimer::singleShot(retryDelayMs, this, [this, appId] {
+    QTimer::singleShot(retryDelayMs, this, [this, appId, requestId] {
+        if (!m_backgroundMutes.canRetry(appId, requestId))
+            return; // A newer request owns the retry budget.
         LOG_INFO("AudioBridge", "Background mute retrying a failed request");
         reconcileBackgroundMute(appId);
     });
