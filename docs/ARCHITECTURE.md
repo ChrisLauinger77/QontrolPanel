@@ -73,9 +73,28 @@ When adding a setting, update all relevant layers:
 
 Audio runs in a COM MTA. Native callback targets are invalidated before callback unregistration. Session IDs come from Core Audio's session instance identifier. `audiotypes.h` contains portable values; `audiomodels.*` exposes them to QML and preserves model indexes when row identity is unchanged. `nativeimage.*` provides shared QImage conversion for audio and media workers.
 
-`AudioBridge` still owns grouping and ChatMix policy, while `JsonStore` handles bounded, schema-checked reads and atomic JSON writes. Background mute keys are case-folded and only mute changes owned by this feature are restored.
+`AudioBridge` still owns grouping and ChatMix policy, while `JsonStore` handles bounded, schema-checked reads and atomic JSON writes. Only mute changes owned by background mute are restored.
 
-Optional application-volume memory is also owned by `AudioBridge`. It stores one case-folded volume rule per executable group and applies it only when a new Core Audio session appears. Policy-generated writes carry a dedicated Core Audio event context so temporary ChatMix and restoration changes update the UI without replacing the remembered normal volume.
+#### Application identity
+
+Each session carries three separate values: the display `name`, the executable basename (`executableName`) and an application identity (`executableId`). `applicationidentity.h` derives the identity from the executable path the `AudioWorker` already queries: separators are normalized to `/`, extended-length and NT prefixes are removed, repeated and trailing separators are collapsed, and the result is case-folded. If the process denies the usual path query (for example an elevated application) or the `MAX_PATH` result may be truncated, the worker asks for the full image name with limited query rights; names and icons keep their previous sources. Without any path, the identity falls back to `session:` plus the case-folded session display name. System sounds always use `system:sounds`, independent of the UI language.
+
+The application mixer groups by identity. Installations that share a basename, such as Google Chrome, Chromium and Slimjet (`chrome.exe`), are separate top-level entries; sessions of one installation stay grouped. Stream indexes, session models, group volume/mute, audio-level aggregation and targeted model updates are keyed by identity. Rows with equal display names are ordered by identity so data-only snapshots never reset the model. The mixer tooltip, renaming pane and hotkey list show the executable path to tell such installations apart.
+
+#### Application rules
+
+Executable renames, background mute, remembered volumes and app volume hotkeys resolve rules in this order:
+
+1. a rule for the exact identity;
+2. otherwise a legacy rule for the executable basename.
+
+New and edited rules are always stored for the identity. Legacy basename rules from earlier versions are never rewritten implicitly and keep applying to every installation that has no rule of its own; an ambiguous legacy rule therefore applies to all matching installations rather than one chosen arbitrarily. When a user turns a legacy-derived setting off for one installation, an installation-specific override records that: an empty custom name in `executablenames.json`, or a `!`-prefixed identity entry in `backgroundmute.json`. A legacy hotkey controls every installation with that basename that has no hotkey of its own. The policy files keep their existing schemas; identities are stored in the existing key fields and are distinguishable because Windows file names cannot contain `/` or `:`.
+
+Per-stream renames and locks keep their name and stream-index keys. ChatMix communication applications remain name-based by design: they match session or group display names that the user types.
+
+Optional application-volume memory is also owned by `AudioBridge`. It stores one volume rule per application identity, falls back to a legacy basename rule, and applies it only when a new Core Audio session appears. Policy-generated writes carry a dedicated Core Audio event context so temporary ChatMix and restoration changes update the UI without replacing the remembered normal volume.
+
+`WindowFocusManager` reports the foreground process's identity from the image path it already queries, so background mute distinguishes installations that share a basename.
 
 ### Media Sessions
 
