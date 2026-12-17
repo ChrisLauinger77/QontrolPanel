@@ -339,10 +339,11 @@ void AudioBridge::updateGroupedApplications()
             groups[executableId] = group;
         } else {
             auto& group = groups[executableId];
-            if (ApplicationIdentity::newerVersion(executableId, executablePath, group.executablePath)) {
+            if (ApplicationIdentity::newerVersion(executableId, executablePath, group.executablePath))
                 group.executablePath = executablePath;
+            // Keep a live fallback until the newest version supplies its own icon.
+            if (!iconPath.isEmpty() && (group.iconPath.isEmpty() || executablePath == group.executablePath))
                 group.iconPath = iconPath;
-            }
             group.sessions.append(app);
         }
     }

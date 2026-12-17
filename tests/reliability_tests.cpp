@@ -1928,6 +1928,22 @@ private slots:
         QCOMPARE(row.data(GroupedApplicationModel::ExecutablePathRole).toString(), newPath);
         QCOMPARE(row.data(GroupedApplicationModel::IconPathRole).toString(), newApp.iconPath);
         QCOMPARE(m_shortcuts->appVolumeHotkeyPath(oldPath, m_audio->executablePaths()), newPath);
+
+        // Equal names are sorted by stream index before grouping. Exercise both
+        // traversal orders, including when only the older session has an icon.
+        newApp.iconPath.clear();
+        AudioManager::instance()->applicationsChanged({oldApp, newApp});
+        QCOMPARE(row.data(GroupedApplicationModel::ExecutablePathRole).toString(), newPath);
+        QCOMPARE(row.data(GroupedApplicationModel::IconPathRole).toString(), oldApp.iconPath);
+        qSwap(oldApp.streamIndex, newApp.streamIndex);
+        AudioManager::instance()->applicationsChanged({newApp, oldApp});
+        QCOMPARE(row.data(GroupedApplicationModel::ExecutablePathRole).toString(), newPath);
+        QCOMPARE(row.data(GroupedApplicationModel::IconPathRole).toString(), oldApp.iconPath);
+        newApp.iconPath = "new-icon";
+        AudioManager::instance()->applicationsChanged({oldApp, newApp});
+        QCOMPARE(row.data(GroupedApplicationModel::ExecutablePathRole).toString(), newPath);
+        QCOMPARE(row.data(GroupedApplicationModel::IconPathRole).toString(), newApp.iconPath);
+
         AudioManager::instance()->applicationsChanged({oldApp});
         QCOMPARE(row.data(GroupedApplicationModel::ExecutablePathRole).toString(), oldPath);
         QVERIFY(m_shortcuts->removeAppVolumeHotkey(newPath));
