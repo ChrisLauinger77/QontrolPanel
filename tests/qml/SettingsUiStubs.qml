@@ -16,8 +16,6 @@ QtObject {
                                         executableId: "c:/test/test-app.exe", executablePath: "C:\\Test\\test-app.exe"},
                                        {displayName: "Test app", executableName: "test-app",
                                         executableId: "c:/portable/test-app.exe", executablePath: "C:\\Portable\\test-app.exe"}]
-    property var appVolumeHotkeys: []
-    property bool globalShortcutsSuspended: false
     property int applyCount: 0
     property int restoreCount: 0
     property int appliedVolume: -1
@@ -25,17 +23,11 @@ QtObject {
     function applyChatMixToApplications(value) { applyCount++; appliedVolume = value }
     function restoreOriginalVolumes() { restoreCount++ }
     function clearRememberedApplicationVolumes() { clearRememberedVolumesCount++; return true }
-    // Mirrors KeyboardShortcutManager::appVolumeHotkeyPath for both path separators.
-    function appVolumeHotkeyPath(key, livePaths) {
-        const trimmed = (key || "").trim()
-        const isPath = (trimmed.indexOf("/") >= 0 || trimmed.indexOf("\\") >= 0)
-                       && !trimmed.toLowerCase().startsWith("session:")
-        return isPath ? (livePaths[trimmed.toLowerCase().replace(/\\/g, "/")] || trimmed) : ""
-    }
     readonly property var executablePaths: {
         const paths = {}
         for (const app of groupedApplications)
-            paths[app.executableId] = app.executablePath
+            if (app.executablePath)
+                paths[app.executableId] = app.executablePath
         return paths
     }
     function getShortcutState() { return false }

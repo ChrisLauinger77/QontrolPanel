@@ -1891,6 +1891,48 @@ private slots:
         AudioManager::instance()->applicationsChanged({});
         QCOMPARE(m_shortcuts->appVolumeHotkeyPath(before.executableId, m_audio->executablePaths()), before.executableId);
     }
+    void versionedRulesUseLastEntryAndShowNewestLivePath()
+    {
+        auto oldApp = testSession("old", "Discord", R"(C:\Apps\app-1.9\Discord.exe)", 50, 0);
+        auto newApp = testSession("new", "Discord", R"(C:\Apps\app-1.10\Discord.exe)", 50, 1);
+        oldApp.iconPath = "old-icon";
+        newApp.iconPath = "new-icon";
+        const QString key = newApp.executableId;
+        const QString oldPath = oldApp.executablePath;
+        const QString newPath = newApp.executablePath;
+        const QString dir = m_shortcutDataDirectory + "/";
+        const QJsonArray names{QJsonObject{{"originalName", oldPath}, {"customName", "Old"}},
+                               QJsonObject{{"originalName", newPath}, {"customName", "Chat"}}};
+        const QJsonArray volumes{QJsonObject{{"executableName", oldPath}, {"volume", 35}},
+                                 QJsonObject{{"executableName", newPath}, {"volume", 50}}};
+        const auto binding = [](const QString& path, int step) {
+            return QJsonObject{{"executableName", path}, {"volumeUpKey", 0}, {"volumeUpModifiers", 0},
+                               {"volumeDownKey", 0}, {"volumeDownModifiers", 0}, {"volumeStepSize", step}};
+        };
+        const QJsonArray bindings{binding(oldPath, 2), binding(newPath, 5)};
+        QVERIFY(JsonStore::save(dir + "executablenames.json", QJsonDocument(QJsonObject{{"executableRenames", names}})));
+        QVERIFY(JsonStore::save(dir + "applicationvolumes.json", QJsonDocument(QJsonObject{{"applicationVolumes", volumes}})));
+        QVERIFY(JsonStore::save(dir + "backgroundmute.json", QJsonDocument(QJsonObject{
+            {"backgroundMutedApps", QJsonArray{"!" + oldPath, newPath}}})));
+        QVERIFY(JsonStore::save(dir + "appvolumehotkeys.json", QJsonDocument(bindings)));
+        UserSettings::instance()->setRememberApplicationVolumes(true);
+        m_shortcuts.reset(KeyboardShortcutManager::instance());
+        m_audio.reset(AudioBridge::instance());
+        QCOMPARE(m_shortcuts->appVolumeHotkeysJson(), QJsonArray{bindings.last()});
+        QCOMPARE(JsonStore::load(dir + "appvolumehotkeys.json").array(), bindings);
+        QCOMPARE(m_audio->rememberedApplicationVolume(key, "Discord"), 50);
+        QVERIFY(m_audio->isApplicationMutedInBackground(key, "Discord"));
+        AudioManager::instance()->applicationsChanged({newApp, oldApp});
+        const QPersistentModelIndex row(groupIndex(m_audio->groupedApplications(), key));
+        QCOMPARE(row.data(GroupedApplicationModel::DisplayNameRole).toString(), QString("Chat"));
+        QCOMPARE(row.data(GroupedApplicationModel::ExecutablePathRole).toString(), newPath);
+        QCOMPARE(row.data(GroupedApplicationModel::IconPathRole).toString(), newApp.iconPath);
+        QCOMPARE(m_shortcuts->appVolumeHotkeyPath(oldPath, m_audio->executablePaths()), newPath);
+        AudioManager::instance()->applicationsChanged({oldApp});
+        QCOMPARE(row.data(GroupedApplicationModel::ExecutablePathRole).toString(), oldPath);
+        QVERIFY(m_shortcuts->removeAppVolumeHotkey(newPath));
+        QVERIFY(JsonStore::load(dir + "appvolumehotkeys.json").array().isEmpty());
+    }
     void legacyExecutableRenamesApplyUntilInstallationOverrides()
     {
         const QString path = m_shortcutDataDirectory + "/executablenames.json";
@@ -2523,6 +2565,9 @@ private slots:
         QTest::newRow("msix-publisher")
             << QString("C:/Program Files/WindowsApps/SpotifyAB.SpotifyMusic_1.250.0.0_x64__8wekyb3d8bbwe/Spotify.exe")
             << QString("c:/program files/windowsapps/spotifyab.spotifymusic_*_x64__8wekyb3d8bbwe/spotify.exe");
+        QTest::newRow("msix-other-architecture")
+            << QString("D:/WindowsApps/Player_1.2.3.4_riscv64__8wekyb3d8bbwe/player.exe")
+            << QString("d:/windowsapps/player_*_riscv64__8wekyb3d8bbwe/player.exe");
         QTest::newRow("msix-other-drive")
             << QString("D:/WindowsApps/Player_1.2.3.4_neutral_en-US_8wekyb3d8bbwe/bin/player.exe")
             << QString("d:/windowsapps/player_*_neutral_en-us_8wekyb3d8bbwe/bin/player.exe");
@@ -2552,6 +2597,17 @@ private slots:
             QCOMPARE(ApplicationIdentity::storedKey(path), expected);
             QCOMPARE(ApplicationIdentity::storedKey(expected), expected);
         }
+    }
+    void concurrentApplicationVersionsCompareNumerically()
+    {
+        using namespace ApplicationIdentity;
+        const QString release = "C:/Apps/app-1.10/player.exe";
+        const QString key = normalizePath(release);
+        QVERIFY(newerVersion(key, release, R"(\\?\C:\Apps\app-1.9\player.exe)"));
+        QVERIFY(newerVersion(key, release, "C:/Apps/app-1.10-beta1/player.exe"));
+        QVERIFY(!newerVersion(key, "C:/Apps/app-1.10-beta1/player.exe", release));
+        const QString msix = "D:/WindowsApps/Player_2.0.0.10_x64__publisher/player.exe";
+        QVERIFY(newerVersion(normalizePath(msix), msix, "D:/WindowsApps/Player_2.0.0.9_x64__publisher/player.exe"));
     }
     void applicationIdentityFallbacksAndClassification()
     {

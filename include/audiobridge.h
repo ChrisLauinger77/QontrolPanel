@@ -269,11 +269,10 @@ private:
     };
 
     QList<AppLock> m_appLocks;
-    QList<ExecutableRename> m_executableRenames;
-    const ExecutableRename* findExecutableRename(const QString& executableId, const QString& executableName) const;
+    QMap<QString, ExecutableRename> m_executableRenames;
 
     void loadExecutableRenamesFromFile();
-    bool saveExecutableRenamesToFile(const QList<ExecutableRename>& entries);
+    bool saveExecutableRenamesToFile(const QMap<QString, ExecutableRename>& entries);
     QString getExecutableRenamesFilePath() const;
 
     QList<AppRename> m_appRenames;

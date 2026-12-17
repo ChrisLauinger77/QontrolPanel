@@ -338,7 +338,12 @@ void AudioBridge::updateGroupedApplications()
             group.sessions.append(app);
             groups[executableId] = group;
         } else {
-            groups[executableId].sessions.append(app);
+            auto& group = groups[executableId];
+            if (ApplicationIdentity::newerVersion(executableId, executablePath, group.executablePath)) {
+                group.executablePath = executablePath;
+                group.iconPath = iconPath;
+            }
+            group.sessions.append(app);
         }
     }
 
@@ -1208,24 +1213,13 @@ bool AudioBridge::saveAppRenamesToFile(const QList<AppRename>& entries)
     return savePolicyFile(filePath, doc);
 }
 
-const AudioBridge::ExecutableRename* AudioBridge::findExecutableRename(const QString& executableId,
-                                                                      const QString& executableName) const
-{
-    const auto find = [this](const QString& key) -> const ExecutableRename* {
-        for (const ExecutableRename& rename : m_executableRenames) {
-            if (ApplicationIdentity::storedKey(rename.originalName) == key)
-                return &rename;
-        }
-        return nullptr;
-    };
-    return find(ApplicationIdentity::resolveRuleKey(executableId, executableName,
-                                                    [&](const QString& key) { return find(key) != nullptr; }));
-}
-
 QString AudioBridge::getCustomExecutableName(const QString& executableId, const QString& executableName) const
 {
-    const ExecutableRename* rename = findExecutableRename(executableId, executableName);
-    return rename && !rename->customName.isEmpty() ? rename->customName : executableName;
+    const QString key = ApplicationIdentity::resolveRuleKey(executableId, executableName, [this](const QString& key) {
+        return m_executableRenames.contains(key);
+    });
+    const QString customName = m_executableRenames.value(key).customName;
+    return customName.isEmpty() ? executableName : customName;
 }
 
 bool AudioBridge::setCustomExecutableName(const QString& executableId, const QString& executableName,
@@ -1238,18 +1232,13 @@ bool AudioBridge::setCustomExecutableName(const QString& executableId, const QSt
     // Only this installation changes; a legacy basename rule still applies to
     // other installations. Resetting under such a rule stores an empty override.
     auto candidate = m_executableRenames;
-    candidate.removeIf([&](const ExecutableRename& item) {
-        return ApplicationIdentity::storedKey(item.originalName) == executableId;
-    });
+    candidate.remove(executableId);
     const QString legacy = ApplicationIdentity::legacyKey(executableName);
-    const bool legacyRenamed = !ApplicationIdentity::isIdentity(legacy)
-        && std::any_of(candidate.cbegin(), candidate.cend(), [&](const ExecutableRename& item) {
-               return ApplicationIdentity::storedKey(item.originalName) == legacy && !item.customName.isEmpty();
-           });
+    const bool legacyRenamed = !ApplicationIdentity::isIdentity(legacy) && !candidate.value(legacy).customName.isEmpty();
     if (!customName.isEmpty() && customName != executableName)
-        candidate.append(ExecutableRename{executableId, customName});
+        candidate.insert(executableId, ExecutableRename{executableId, customName});
     else if (legacyRenamed)
-        candidate.append(ExecutableRename{executableId, QString()});
+        candidate.insert(executableId, ExecutableRename{executableId, QString()});
     if (!saveExecutableRenamesToFile(candidate))
         return false;
     m_executableRenames = candidate;
@@ -1286,11 +1275,12 @@ void AudioBridge::loadExecutableRenamesFromFile()
         ExecutableRename rename;
         rename.originalName = renameObj["originalName"].toString();
         rename.customName = renameObj["customName"].toString();
-        m_executableRenames.append(rename);
+        // Preserve the saved spelling, but resolve duplicates by normalized key in file order.
+        m_executableRenames.insert(ApplicationIdentity::storedKey(rename.originalName), rename);
     }
 }
 
-bool AudioBridge::saveExecutableRenamesToFile(const QList<ExecutableRename>& entries)
+bool AudioBridge::saveExecutableRenamesToFile(const QMap<QString, ExecutableRename>& entries)
 {
     QString filePath = getExecutableRenamesFilePath();
 

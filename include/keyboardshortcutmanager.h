@@ -11,6 +11,7 @@ struct AppVolumeHotkey {
     // Application identity key, or a legacy executable basename that applies to
     // every installation without its own hotkey. Persisted as "executableName".
     QString executableName;
+    QString ruleKey; // Normalized once on load or edit. Never serialized.
     QString displayName;
     int volumeUpKey = 0;
     int volumeUpModifiers = 0;
