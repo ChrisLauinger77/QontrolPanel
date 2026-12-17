@@ -429,6 +429,13 @@ void AudioWorker::cleanup()
     m_sessionMeterControls.clear();
     m_applicationAudioLevels.clear();
 
+    // Background mute stops with the worker; restore the sessions it muted.
+    for (const QString& appId : std::as_const(m_backgroundMutedSessions)) {
+        if (auto* control = m_sessionVolumeControls.value(appId))
+            control->SetMute(FALSE, nullptr);
+    }
+    m_backgroundMutedSessions.clear();
+
     // Clean up volume controls cache
     for (auto it = m_sessionVolumeControls.begin(); it != m_sessionVolumeControls.end(); ++it) {
         if (it.value()) {
@@ -1382,6 +1389,8 @@ void AudioWorker::enumerateApplications()
     }
 
     m_applicationAudioLevels.clear();
+    m_backgroundMutedSessions.removeIf(
+        [this](const QString& appId) { return !m_sessionVolumeControls.contains(appId); });
     m_applications = newApplications;
 
     emit applicationsChanged(newApplications);
@@ -1613,6 +1622,39 @@ void AudioWorker::setApplicationMute(const QString& appId, bool mute)
     }
 }
 
+void AudioWorker::setApplicationBackgroundMute(const QString& appId, bool mute, quint64 requestId)
+{
+    // Requests are processed in order and always answered, so the bridge never has to
+    // infer the result from mute callbacks or snapshots that can predate the request.
+    bool succeeded = false;
+    ISimpleAudioVolume* control = m_sessionVolumeControls.value(appId);
+    const bool owned = m_backgroundMutedSessions.contains(appId);
+    if (!mute) {
+        // Only restore sessions this feature muted. A session that is gone needs nothing.
+        if (!owned || !control) {
+            m_backgroundMutedSessions.remove(appId);
+            succeeded = true;
+        } else if (SUCCEEDED(control->SetMute(FALSE, nullptr))) {
+            m_backgroundMutedSessions.remove(appId);
+            succeeded = true;
+        }
+    } else if (control) {
+        BOOL muted = FALSE;
+        if (owned) {
+            succeeded = true;
+        } else if (SUCCEEDED(control->GetMute(&muted))) {
+            // A session that is already muted stays under the user's control.
+            if (muted)
+                succeeded = true;
+            else if (SUCCEEDED(control->SetMute(TRUE, nullptr))) {
+                m_backgroundMutedSessions.insert(appId);
+                succeeded = true;
+            }
+        }
+    }
+    emit applicationBackgroundMuteFinished(appId, requestId, succeeded, m_backgroundMutedSessions.contains(appId));
+}
+
 bool AudioWorker::isSystemSoundsSession(IAudioSessionControl2* sessionControl) const
 {
     if (!sessionControl) {
@@ -1814,6 +1856,13 @@ void AudioManager::initialize()
         [this, generation](const QString& id, bool value) {
             if (generation == m_generation)
                 emit applicationMuteChanged(id, value);
+        },
+        Qt::QueuedConnection);
+    connect(
+        m_worker, &AudioWorker::applicationBackgroundMuteFinished, this,
+        [this, generation](const QString& id, quint64 requestId, bool succeeded, bool owned) {
+            if (generation == m_generation)
+                emit applicationBackgroundMuteFinished(id, requestId, succeeded, owned);
         },
         Qt::QueuedConnection);
     connect(
@@ -2039,6 +2088,17 @@ void AudioManager::setApplicationMuteAsync(const QString& appId, bool mute)
     if (m_worker) {
         QMetaObject::invokeMethod(m_worker, "setApplicationMute", Qt::QueuedConnection,
                                   Q_ARG(QString, appId), Q_ARG(bool, mute));
+    }
+}
+
+void AudioManager::setApplicationBackgroundMuteAsync(const QString& appId, bool mute, quint64 requestId)
+{
+    if (m_worker) {
+        QMetaObject::invokeMethod(
+            m_worker, [worker = m_worker, appId, mute, requestId] {
+                worker->setApplicationBackgroundMute(appId, mute, requestId);
+            },
+            Qt::QueuedConnection);
     }
 }
 

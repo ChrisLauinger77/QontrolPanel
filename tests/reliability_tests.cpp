@@ -4,6 +4,7 @@
 #include "audiomodels.h"
 #include "applicationidentity.h"
 #include "sessionindices.h"
+#include "backgroundmutetracker.h"
 #include "headsetlevelpolicy.h"
 #include "headsetequalizer.h"
 #include <limits>
@@ -2010,12 +2011,20 @@ private slots:
             return matches;
         };
         const QString applied = "Background mute applied to a session";
-        const QString restored = "Background mute restored a session (muted=false)";
+        const QString restored = "Background mute restored a session";
+        const QString failed = "Background mute request failed for a session; retrying";
+        const QString retried = "Background mute retrying a failed request";
+        auto* manager = AudioManager::instance();
+        // Request IDs start at 1 for each bridge. The worker answers every request in order.
+        const auto finish = [&](quint64 requestId, bool succeeded, bool owned) {
+            manager->applicationBackgroundMuteFinished(chrome.id, requestId, succeeded, owned);
+        };
         logger->clearLogs();
         // The test process is not this browser, so the session is muted in the background.
-        AudioManager::instance()->applicationsChanged({chrome});
+        manager->applicationsChanged({chrome}); // Request 1: mute.
+        finish(1, true, true);
         QCOMPARE(count(applied), 1);
-        AudioManager::instance()->applicationMuteChanged(chrome.id, true); // The worker confirms.
+        manager->applicationMuteChanged(chrome.id, true);
         // The surviving session loses its path and falls back to a path-less identity,
         // which background mute cannot track. The owned mute change is restored.
         auto muted = chrome;
@@ -2023,25 +2032,35 @@ private slots:
         auto pathless = muted;
         pathless.executablePath.clear();
         pathless.executableId = ApplicationIdentity::forSession({}, pathless.name);
-        AudioManager::instance()->applicationsChanged({pathless});
-        QCOMPARE(count(restored), 1);
-        // Repeated path-less snapshots neither restore nor mute again.
-        AudioManager::instance()->applicationsChanged({pathless});
+        manager->applicationsChanged({pathless}); // Request 2: unmute.
+        manager->applicationsChanged({pathless}); // Already requested.
+        // The path recovers in a snapshot queued before the unmute was processed, so it
+        // still reports the session as muted. The pending unmute decides: mute again.
+        manager->applicationsChanged({muted}); // Request 3: mute.
+        manager->applicationMuteChanged(chrome.id, true); // An older callback changes nothing.
+        finish(2, true, false);
         QCOMPARE(count(restored), 1);
         QCOMPARE(count(applied), 1);
-        // The path recovers in a snapshot queued before the unmute was processed, so it
-        // still reports the session as muted. The rule must be applied again; otherwise the
-        // pending unmute would leave the background application audible.
-        AudioManager::instance()->applicationsChanged({muted});
+        // A failed write is reported and retried instead of being treated as applied.
+        finish(3, false, false);
+        QCOMPARE(count(failed), 1);
+        QTRY_COMPARE(count(retried), 1); // Request 4: mute.
+        finish(4, true, true);
         QCOMPARE(count(applied), 2);
-        // Later stale or confirming snapshots do not request it again.
-        AudioManager::instance()->applicationsChanged({muted});
-        QCOMPARE(count(applied), 2);
-        AudioManager::instance()->applicationMuteChanged(chrome.id, false); // Unmute processed.
-        AudioManager::instance()->applicationMuteChanged(chrome.id, true);  // Mute processed.
-        AudioManager::instance()->applicationsChanged({muted});
-        QCOMPARE(count(applied), 2);
+        // Stale snapshots and callbacks neither request nor restore anything.
+        manager->applicationsChanged({chrome});
+        manager->applicationMuteChanged(chrome.id, false);
+        manager->applicationsChanged({muted});
+        // Removing the rule restores the session. A failed restore keeps ownership and is
+        // retried; the failure only counts when it answers the newest request.
+        QVERIFY(m_audio->setApplicationMutedInBackground(chrome.executableId, "Chrome", false)); // Request 5.
+        finish(5, false, true);
+        QCOMPARE(count(failed), 2);
         QCOMPARE(count(restored), 1);
+        QTRY_COMPARE(count(retried), 2); // Request 6: unmute.
+        finish(6, true, false);
+        QCOMPARE(count(restored), 2);
+        QCOMPARE(count(applied), 2);
         QVERIFY(!loggedSessionId);
     }
     void legacyAppVolumeHotkeysYieldToInstallationHotkeys()
@@ -2461,6 +2480,79 @@ private slots:
         QCOMPARE(resolve(ApplicationIdentity::systemSounds(), "System sounds"), ApplicationIdentity::systemSounds());
         rules.remove("chrome");
         QCOMPARE(resolve(chrome, "Chrome"), QString());
+    }
+    void backgroundMuteRequestsSurviveReorderedResults()
+    {
+        BackgroundMuteTracker tracker;
+        const QString session = "session";
+        // Focus is lost, regained and lost again before the worker answers. The newest
+        // request decides; the result of the first mute cannot erase the pending unmute.
+        const auto firstMute = tracker.want(session, true);
+        QVERIFY(firstMute && firstMute->muted);
+        QVERIFY(!tracker.want(session, true)); // Already requested.
+        const auto unmute = tracker.want(session, false);
+        QVERIFY(unmute && !unmute->muted);
+        auto result = tracker.finish(session, firstMute->id, true, true);
+        QVERIFY(!result.latest);
+        QVERIFY(result.ownershipChanged);
+        QVERIFY(!tracker.projected(session)); // The unmute is still pending.
+        const auto secondMute = tracker.want(session, true);
+        QVERIFY(secondMute && secondMute->muted);
+        result = tracker.finish(session, unmute->id, true, false);
+        QVERIFY(!result.latest);
+        QVERIFY(tracker.projected(session)); // The second mute is still pending.
+        QVERIFY(!tracker.want(session, true));
+        result = tracker.finish(session, secondMute->id, true, true);
+        QVERIFY(result.latest);
+        QVERIFY(result.owned);
+        QVERIFY(tracker.projected(session));
+        QVERIFY(!tracker.want(session, true));
+
+        // A failed restore keeps ownership and is requested again, never suppressed.
+        const auto restore = tracker.want(session, false);
+        QVERIFY(restore);
+        result = tracker.finish(session, restore->id, false, true);
+        QVERIFY(result.latest);
+        QVERIFY(!result.ownershipChanged);
+        QCOMPARE(result.failures, 1);
+        const auto retry = tracker.want(session, false);
+        QVERIFY(retry && retry->id > restore->id);
+        result = tracker.finish(session, retry->id, false, true);
+        QCOMPARE(result.failures, 2);
+        const auto lastRetry = tracker.want(session, false);
+        QVERIFY(lastRetry);
+        result = tracker.finish(session, lastRetry->id, true, false);
+        QVERIFY(result.ownershipChanged);
+        QCOMPARE(result.failures, 0);
+        QVERIFY(!tracker.want(session, false));
+
+        // A failed mute leaves nothing owned and can be requested again.
+        const QString other = "other";
+        const auto mute = tracker.want(other, true);
+        QVERIFY(mute);
+        result = tracker.finish(other, mute->id, false, false);
+        QCOMPARE(result.failures, 1);
+        QVERIFY(!tracker.projected(other));
+        QVERIFY(tracker.want(other, true));
+
+        // A session the user already muted is not owned, so focus never unmutes it.
+        BackgroundMuteTracker userMuted;
+        const auto request = userMuted.want(session, true);
+        result = userMuted.finish(session, request->id, true, false);
+        QVERIFY(result.latest);
+        QVERIFY(!result.ownershipChanged);
+        QVERIFY(!userMuted.want(session, false));
+
+        // Departed sessions are forgotten; results of cleared requests are never newest.
+        BackgroundMuteTracker lifetime;
+        const auto beforeRetain = lifetime.want(session, true);
+        const auto beforeClear = lifetime.want(other, true);
+        lifetime.retain({other});
+        QCOMPARE(lifetime.sessions(), QStringList{other});
+        QVERIFY(!lifetime.finish(session, beforeRetain->id, true, false).latest);
+        lifetime.clear();
+        QVERIFY(lifetime.sessions().isEmpty());
+        QVERIFY(!lifetime.finish(other, beforeClear->id, false, false).latest);
     }
     void sameBasenameInstallationsNeverShareStreamIndexes()
     {

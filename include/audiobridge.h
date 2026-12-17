@@ -9,12 +9,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
-#include <QHash>
 #include <QSet>
 #include <QTimer>
 #include "audiomanager.h"
 #include "audiomodels.h"
 #include "windowfocusmanager.h"
+#include "backgroundmutetracker.h"
 
 class AudioBridge : public QObject
 {
@@ -176,6 +176,7 @@ private slots:
     void onApplicationsChanged(const QList<AudioApplication>& applications);
     void onApplicationVolumeChanged(const QString& appId, int volume, bool policyGenerated);
     void onApplicationMuteChanged(const QString& appId, bool muted);
+    void onApplicationBackgroundMuteFinished(const QString& appId, quint64 requestId, bool succeeded, bool owned);
     void onDevicesChanged(const QList<AudioDevice>& devices);
     void onDeviceAdded(const AudioDevice& device);
     void onDeviceRemoved(const QString& deviceId);
@@ -191,7 +192,8 @@ private:
     bool savePolicyFile(const QString& path, const QJsonDocument& document);
     bool reportPolicySaveResult(bool saved);
     void applyBackgroundMute(const QString& executableId, bool hasFocus);
-    void restoreBackgroundMute(const QString& appId);
+    void syncBackgroundMute(const QString& appId, bool muted);
+    void reconcileBackgroundMute(const QString& appId);
     QString executableNameForId(const QString& executableId) const;
 
     int m_outputVolume;
@@ -315,14 +317,7 @@ private:
 
     static AudioBridge* m_instance;
     WindowFocusManager* m_windowFocusManager;
-    QMap<QString, bool> m_originalMuteStates;
-    // Mute states requested by background mute and not yet confirmed. Snapshots
-    // queued before a request still report the old state and must not override it.
-    QHash<QString, bool> m_pendingBackgroundMutes;
-    bool effectiveMuteState(const QString& appId, bool reportedMuted) const
-    {
-        return m_pendingBackgroundMutes.value(appId, reportedMuted);
-    }
+    BackgroundMuteTracker m_backgroundMutes;
 
     AudioDevice getCurrentOutputDevice() const;
     AudioDevice getCurrentInputDevice() const;

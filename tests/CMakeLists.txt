@@ -25,7 +25,8 @@ if(Qt6_FOUND)
     add_executable(reliability_tests reliability_tests.cpp
         ../src/jsonstore.cpp ../src/logmanager.cpp ../src/workerthreads.cpp
         ../include/logmanager.h ../src/audiomodels.cpp ../include/audiomodels.h
-        ../include/applicationidentity.h ../include/headsetequalizer.h)
+        ../include/applicationidentity.h ../include/backgroundmutetracker.h
+        ../include/headsetequalizer.h)
     target_include_directories(reliability_tests PRIVATE ../include)
     target_link_libraries(reliability_tests PRIVATE Qt6::Core Qt6::Qml Qt6::Network Qt6::Test)
     if(WIN32)

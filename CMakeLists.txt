@@ -103,6 +103,7 @@ set(HEADERS
     include/nativeimage.h
     include/sessionindices.h
     include/applicationidentity.h
+    include/backgroundmutetracker.h
     include/audiotypes.h
     include/replybatch.h
     include/jsonstore.h
