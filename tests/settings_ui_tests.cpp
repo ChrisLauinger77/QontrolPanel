@@ -693,11 +693,12 @@ private slots:
         auto* shortcuts = m_engine->singletonInstance<QObject*>(Module, "KeyboardShortcutManager");
         QVERIFY(shortcuts);
         // An installation hotkey saved with Windows separators and a display name.
-        QVERIFY(shortcuts->setProperty("appVolumeHotkeys", QVariantList{QVariantMap{
+        QVariantMap hotkey{
             {"executableName", "C:\\Apps\\Player.exe"}, {"displayName", "Player"},
             {"volumeUpKey", int(Qt::Key_Up)}, {"volumeUpModifiers", int(Qt::ControlModifier)},
             {"volumeDownKey", int(Qt::Key_Down)}, {"volumeDownModifiers", int(Qt::ControlModifier)},
-            {"volumeStepSize", 0}}}));
+            {"volumeStepSize", 0}};
+        QVERIFY(shortcuts->setProperty("appVolumeHotkeys", QVariantList{hotkey}));
         // Re-find the card on each check; replacing the list recreates delegates.
         const auto cardShows = [&](const QString& description, bool expected) {
             auto* card = findVisualItem(qobject_cast<QQuickItem*>(m_pane.get()), "appVolumeHotkeyCard");
@@ -705,6 +706,19 @@ private slots:
                 && card->property("description").toString().endsWith(description) == expected;
         };
         QTRY_VERIFY(cardShows("\nC:\\Apps\\Player.exe", true));
+        // A saved identity follows the live path even when only the version changes.
+        const QString key = "c:/apps/app-*/player.exe";
+        hotkey["executableName"] = key;
+        QVERIFY(shortcuts->setProperty("appVolumeHotkeys", QVariantList{hotkey}));
+        QTRY_VERIFY(cardShows("\n" + key, true));
+        for (const QString& version : {QString("1.0"), QString("1.1")}) {
+            const QString path = "C:\\Apps\\app-" + version + "\\Player.exe";
+            QVERIFY(audio()->setProperty("groupedApplications", QVariantList{QVariantMap{
+                {"displayName", "Player"}, {"executableId", key}, {"executablePath", path}}}));
+            QTRY_VERIFY(cardShows("\n" + path, true));
+        }
+        QVERIFY(audio()->setProperty("groupedApplications", QVariantList{}));
+        QTRY_VERIFY(cardShows("\n" + key, true));
         // Legacy basename hotkeys have no path.
         QVERIFY(shortcuts->setProperty("appVolumeHotkeys", QVariantList{QVariantMap{
             {"executableName", "Player"}, {"volumeUpKey", int(Qt::Key_Up)}, {"volumeUpModifiers", 0},

@@ -43,8 +43,8 @@ public:
     Q_INVOKABLE bool addAppVolumeHotkey(const QString &executableName, int volUpKey, int volUpMods, int volDownKey, int volDownMods, int volumeStepSize = 0, const QString &displayName = {});
     Q_INVOKABLE bool removeAppVolumeHotkey(const QString &executableName);
     bool hasAppVolumeHotkey(const QString &executableName) const;
-    // The stored key if it names an executable path (either separator), otherwise empty.
-    Q_INVOKABLE QString appVolumeHotkeyPath(const QString &executableName) const;
+    // Show a live executable path when available, otherwise the stored path key.
+    Q_INVOKABLE QString appVolumeHotkeyPath(const QString &executableName, const QVariantMap &livePaths = {}) const;
     QJsonArray appVolumeHotkeysJson() const;
 
     // Native event filter to handle WM_HOTKEY messages

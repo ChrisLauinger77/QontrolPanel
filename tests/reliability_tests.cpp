@@ -55,7 +55,7 @@ namespace
         app.id = id;
         app.name = name;
         app.executablePath = path;
-        app.executableName = QString("Chrome");
+        app.executableName = ApplicationIdentity::executableName(path);
         app.executableId = ApplicationIdentity::forSession(path, name);
         app.volume = volume;
         app.streamIndex = streamIndex;
@@ -1871,6 +1871,26 @@ private slots:
         QCOMPARE(m_audio->getDisplayNameForApplication("Browser", stable.streamIndex), QString("Stable browser"));
         QCOMPARE(m_audio->getDisplayNameForApplication("Browser", portable.streamIndex), QString("Browser"));
     }
+    void executableRenameSurvivesApplicationUpdate()
+    {
+        m_shortcuts.reset(KeyboardShortcutManager::instance());
+        m_audio.reset(AudioBridge::instance());
+        const auto before = testSession("old", "Discord", R"(C:\Apps\Discord\app-1.0.9180\Discord.exe)");
+        const auto after = testSession("new", "Discord", R"(C:\Apps\Discord\app-1.0.9181\Discord.exe)");
+        AudioManager::instance()->applicationsChanged({before});
+        QVERIFY(m_audio->setCustomExecutableName(before.executableId, before.executableName, "Chat"));
+        const QPersistentModelIndex row(groupIndex(m_audio->groupedApplications(), before.executableId));
+        QVERIFY(row.isValid());
+        QSignalSpy pathsChanged(m_audio.get(), &AudioBridge::executablePathsChanged);
+        AudioManager::instance()->applicationsChanged({after});
+        QVERIFY(row.isValid());
+        QCOMPARE(row.data(GroupedApplicationModel::DisplayNameRole).toString(), QString("Chat"));
+        QCOMPARE(row.data(GroupedApplicationModel::ExecutablePathRole).toString(), after.executablePath);
+        QCOMPARE(pathsChanged.count(), 1);
+        QCOMPARE(m_shortcuts->appVolumeHotkeyPath(before.executableId, m_audio->executablePaths()), after.executablePath);
+        AudioManager::instance()->applicationsChanged({});
+        QCOMPARE(m_shortcuts->appVolumeHotkeyPath(before.executableId, m_audio->executablePaths()), before.executableId);
+    }
     void legacyExecutableRenamesApplyUntilInstallationOverrides()
     {
         const QString path = m_shortcutDataDirectory + "/executablenames.json";
@@ -2477,6 +2497,47 @@ private slots:
         QTest::newRow("unc") << QString("\\\\Server\\Apps\\chrome.exe") << QString("//server/apps/chrome.exe");
         QTest::newRow("extended-unc") << QString("\\\\?\\UNC\\Server\\Apps\\chrome.exe")
                                      << QString("//server/apps/chrome.exe");
+
+        const QString discord = "c:/users/u/appdata/local/discord/app-*/discord.exe";
+        QTest::newRow("squirrel") << QString(R"(C:\Users\u\AppData\Local\Discord\app-1.0.9180\Discord.exe)") << discord;
+        QTest::newRow("squirrel-updated") << QString("C:/Users/u/AppData/Local/Discord/APP-1.0.9181/Discord.exe") << discord;
+        QTest::newRow("squirrel-prerelease")
+            << QString(R"(\\?\C:\Users\u\AppData\Local\Discord\app-1.0.0-beta1\Discord.exe)") << discord;
+        QTest::newRow("squirrel-extended-unc")
+            << QString(R"(\\?\UNC\Server\Apps\Slack\app-4.41.105\bin\Slack.exe)") << QString("//server/apps/slack/app-*/bin/slack.exe");
+        QTest::newRow("squirrel-two-components") << QString("C:/App-1.2/App.exe") << QString("c:/app-*/app.exe");
+
+        const QString spotify = "c:/program files/windowsapps/spotifyab.spotifymusic_*_x64__zpdnekdrzrea0/spotify.exe";
+        QTest::newRow("msix")
+            << QString(R"(C:\Program Files\WindowsApps\SpotifyAB.SpotifyMusic_1.250.0.0_x64__zpdnekdrzrea0\Spotify.exe)")
+            << spotify;
+        QTest::newRow("msix-updated")
+            << QString(R"(C:\Program Files\WindowsApps\SpotifyAB.SpotifyMusic_1.314.3042.0_x64__zpdnekdrzrea0\Spotify.exe)")
+            << spotify;
+        QTest::newRow("msix-teams")
+            << QString(R"(C:\Program Files\WindowsApps\MSTeams_26260.1717.5229.7049_x64__8wekyb3d8bbwe\ms-teams.exe)")
+            << QString("c:/program files/windowsapps/msteams_*_x64__8wekyb3d8bbwe/ms-teams.exe");
+        QTest::newRow("msix-architecture")
+            << QString("C:/Program Files/WindowsApps/SpotifyAB.SpotifyMusic_1.250.0.0_arm64__zpdnekdrzrea0/Spotify.exe")
+            << QString("c:/program files/windowsapps/spotifyab.spotifymusic_*_arm64__zpdnekdrzrea0/spotify.exe");
+        QTest::newRow("msix-publisher")
+            << QString("C:/Program Files/WindowsApps/SpotifyAB.SpotifyMusic_1.250.0.0_x64__8wekyb3d8bbwe/Spotify.exe")
+            << QString("c:/program files/windowsapps/spotifyab.spotifymusic_*_x64__8wekyb3d8bbwe/spotify.exe");
+        QTest::newRow("msix-other-drive")
+            << QString("D:/WindowsApps/Player_1.2.3.4_neutral_en-US_8wekyb3d8bbwe/bin/player.exe")
+            << QString("d:/windowsapps/player_*_neutral_en-us_8wekyb3d8bbwe/bin/player.exe");
+
+        const auto unchanged = [](const char* label, const QString& path) {
+            QTest::newRow(label) << path << path.toCaseFolded();
+        };
+        unchanged("browser-version", "C:/Chrome/Application/131.0.6778.86/chrome.dll");
+        unchanged("no-version", "C:/app-beta/player.exe");
+        unchanged("single-number", "C:/app-1/player.exe");
+        unchanged("digits", "C:/2026/player.exe");
+        unchanged("partial-version", "C:/app-1.2backup/player.exe");
+        unchanged("outside-windowsapps", "C:/Apps/Player_1.2.3.4_x64__8wekyb3d8bbwe/player.exe");
+        unchanged("nested-package", "C:/WindowsApps/Other/Player_1.2.3.4_x64__8wekyb3d8bbwe/player.exe");
+        unchanged("short-msix-version", "C:/WindowsApps/Player_1.2.3_x64__8wekyb3d8bbwe/player.exe");
         QTest::newRow("empty") << QString() << QString();
     }
     void applicationIdentityNormalizesPaths()
@@ -2489,6 +2550,7 @@ private slots:
             QVERIFY(ApplicationIdentity::isPath(expected));
             QVERIFY(ApplicationIdentity::isIdentity(expected));
             QCOMPARE(ApplicationIdentity::storedKey(path), expected);
+            QCOMPARE(ApplicationIdentity::storedKey(expected), expected);
         }
     }
     void applicationIdentityFallbacksAndClassification()

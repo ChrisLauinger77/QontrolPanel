@@ -57,7 +57,8 @@ ColumnLayout {
                         width: parent.width
                         // executableName is an application identity or a legacy basename.
                         readonly property string executablePath:
-                            KeyboardShortcutManager.appVolumeHotkeyPath(hotkeyCard.modelData.executableName || "")
+                            KeyboardShortcutManager.appVolumeHotkeyPath(hotkeyCard.modelData.executableName || "",
+                                                                         AudioBridge.executablePaths)
                         title: hotkeyCard.modelData.displayName || hotkeyCard.modelData.executableName
                         // Installation-specific hotkeys show their executable path.
                         description: qsTr("Up %1  Down %2%3")
@@ -137,7 +138,7 @@ ColumnLayout {
                     delegate: ItemDelegate {
                         id: appOption
                         required property int index
-                        readonly property string executablePath: AudioBridge.getExecutablePath(appComboBox.valueAt(index))
+                        readonly property string executablePath: AudioBridge.executablePaths[appComboBox.valueAt(index)] || ""
                         width: ListView.view ? ListView.view.width : appComboBox.width
                         highlighted: appComboBox.highlightedIndex === index
                         text: executablePath ? appComboBox.textAt(index) + "\n" + executablePath
@@ -148,7 +149,7 @@ ColumnLayout {
                 Label {
                     objectName: "selectedAppPath"
                     Layout.fillWidth: true
-                    text: addHotkeyDialog.selectedApp ? AudioBridge.getExecutablePath(addHotkeyDialog.selectedApp) : ""
+                    text: AudioBridge.executablePaths[addHotkeyDialog.selectedApp] || ""
                     visible: text.length > 0
                     opacity: 0.6
                     font.pixelSize: 12

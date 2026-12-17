@@ -1,4 +1,5 @@
 #pragma once
+#include <QRegularExpression>
 #include <QString>
 
 // Stable application identities for the application mixer and its policy files.
@@ -18,7 +19,8 @@ namespace ApplicationIdentity
     }
 
     // Normalizes a Win32 executable path: separators, extended-length prefixes,
-    // repeated separators, trailing separators, and case.
+    // repeated separators, trailing separators, case and known version folders.
+    // The resulting key can contain a literal * and must never be used for file I/O.
     inline QString normalizePath(const QString& executablePath)
     {
         QString path = executablePath.trimmed();
@@ -40,7 +42,22 @@ namespace ApplicationIdentity
             result.chop(1);
         if (unc && !result.isEmpty())
             result.prepend(QLatin1Char('/'));
-        return result.toCaseFolded();
+        result = result.toCaseFolded();
+
+        // Match whole segments, leaving the following separator for adjacent matches.
+        if (result.contains(QLatin1String("app-"))) {
+            static const QRegularExpression squirrel(QStringLiteral(
+                R"((^|/)app-[0-9]+(?:\.[0-9]+)+(?:-[a-z0-9-]+(?:\.[a-z0-9-]+)*)?(?=/|$))"));
+            result.replace(squirrel, QStringLiteral("\\1app-*"));
+        }
+        if (result.contains(QLatin1String("windowsapps/"))) {
+            // Keep the MSIX name, architecture, optional resource ID and publisher.
+            static const QRegularExpression msix(QStringLiteral(
+                R"(((?:^|/)windowsapps/[a-z0-9.-]+_)[0-9]+(?:\.[0-9]+){3})"
+                R"((_(?:x86|x64|arm|arm64|neutral|x86a64)_[a-z0-9.~-]*_[a-z0-9]+)(?=/|$))"));
+            result.replace(msix, QStringLiteral("\\1*\\2"));
+        }
+        return result;
     }
 
     // Executable basename as used by legacy rules: the file name up to its first dot,

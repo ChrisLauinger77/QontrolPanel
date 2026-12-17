@@ -508,10 +508,12 @@ bool KeyboardShortcutManager::hasAppVolumeHotkey(const QString &executableName) 
     });
 }
 
-QString KeyboardShortcutManager::appVolumeHotkeyPath(const QString &executableName) const
+QString KeyboardShortcutManager::appVolumeHotkeyPath(const QString &executableName, const QVariantMap &livePaths) const
 {
-    return ApplicationIdentity::isPath(ApplicationIdentity::storedKey(executableName)) ? executableName.trimmed()
-                                                                                       : QString();
+    const QString key = ApplicationIdentity::storedKey(executableName);
+    if (!ApplicationIdentity::isPath(key))
+        return {};
+    return livePaths.value(key, executableName.trimmed()).toString();
 }
 
 QJsonArray KeyboardShortcutManager::appVolumeHotkeysJson() const

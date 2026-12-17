@@ -26,15 +26,17 @@ QtObject {
     function restoreOriginalVolumes() { restoreCount++ }
     function clearRememberedApplicationVolumes() { clearRememberedVolumesCount++; return true }
     // Mirrors KeyboardShortcutManager::appVolumeHotkeyPath for both path separators.
-    function appVolumeHotkeyPath(key) {
+    function appVolumeHotkeyPath(key, livePaths) {
         const trimmed = (key || "").trim()
         const isPath = (trimmed.indexOf("/") >= 0 || trimmed.indexOf("\\") >= 0)
                        && !trimmed.toLowerCase().startsWith("session:")
-        return isPath ? trimmed : ""
+        return isPath ? (livePaths[trimmed.toLowerCase().replace(/\\/g, "/")] || trimmed) : ""
     }
-    function getExecutablePath(executableId) {
-        const app = groupedApplications.find(item => item.executableId === executableId)
-        return app ? app.executablePath : ""
+    readonly property var executablePaths: {
+        const paths = {}
+        for (const app of groupedApplications)
+            paths[app.executableId] = app.executablePath
+        return paths
     }
     function getShortcutState() { return false }
     function setStartupShortcut(value) {}

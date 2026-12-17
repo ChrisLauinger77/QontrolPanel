@@ -344,7 +344,10 @@ void AudioBridge::updateGroupedApplications()
 
     // Calculate group statistics
     QList<ApplicationGroup> groupList;
+    QVariantMap paths;
     for (auto& group : groups) {
+        if (!group.executablePath.isEmpty())
+            paths.insert(group.executableId, group.executablePath);
         int totalVolume = 0;
         int mutedCount = 0;
 
@@ -373,6 +376,10 @@ void AudioBridge::updateGroupedApplications()
               });
 
     m_groupedApplicationModel->setGroups(groupList);
+    if (paths != m_executablePaths) {
+        m_executablePaths = paths;
+        emit executablePathsChanged();
+    }
 
     // Update session models for each application identity
     for (const auto& group : groupList) {
@@ -994,7 +1001,7 @@ void AudioBridge::cleanup()
 
     // Clear models
     m_applicationModel->setApplications(QList<AudioApplication>());
-    m_groupedApplicationModel->setGroups(QList<ApplicationGroup>());
+    updateGroupedApplications();
     m_outputDeviceModel->setDevices(QList<AudioDevice>());
     m_inputDeviceModel->setDevices(QList<AudioDevice>());
 
@@ -1721,16 +1728,6 @@ bool AudioBridge::setApplicationMutedInBackground(const QString& executableId, c
     // Rule removal restores owned mute changes only after the removal is durable.
     applyBackgroundMute(executableId, !muted || m_windowFocusManager->isFocused(executableId));
     return true;
-}
-
-QString AudioBridge::getExecutablePath(const QString& executableId) const
-{
-    for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
-        const QModelIndex index = m_applicationModel->index(i, 0);
-        if (m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId)
-            return m_applicationModel->data(index, ApplicationModel::ExecutablePathRole).toString();
-    }
-    return {};
 }
 
 void AudioBridge::syncBackgroundMute(const QString& appId, bool muted, bool reportedMuted)
