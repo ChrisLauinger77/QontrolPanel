@@ -1988,36 +1988,61 @@ private slots:
     void backgroundMuteRestoresSessionsThatStopMatching()
     {
         QVERIFY(QDir().mkpath(m_shortcutDataDirectory));
-        const auto chrome = testSession("chrome", "Google Chrome", chromePath, 50);
+        // Core Audio instance IDs embed the process image path, including the user name.
+        const auto chrome = testSession(
+            "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}|\\Device\\HarddiskVolume3\\Users\\Tester"
+            "\\AppData\\Local\\Chrome\\chrome.exe%b{66666666-7777-8888-9999-000000000000}",
+            "Google Chrome", chromePath, 50);
         QVERIFY(JsonStore::save(m_shortcutDataDirectory + "/backgroundmute.json",
                                 QJsonDocument(QJsonObject{{"backgroundMutedApps", QJsonArray{chrome.executableId}}})));
         m_shortcuts.reset(KeyboardShortcutManager::instance());
         m_audio.reset(AudioBridge::instance());
         auto* logger = LogManager::instance();
-        const auto logged = [&](const QString& message) {
+        bool loggedSessionId = false;
+        const auto count = [&](const QString& message) {
+            int matches = 0;
             for (const auto& entry : logger->snapshot()) {
-                if (entry.toMap().value("message").toString().contains(message))
-                    return true;
+                const QString text = entry.toMap().value("message").toString();
+                loggedSessionId |= text.contains(chrome.id); // IDs can contain paths and user names.
+                if (text.contains(message))
+                    ++matches;
             }
-            return false;
+            return matches;
         };
+        const QString applied = "Background mute applied to a session";
+        const QString restored = "Background mute restored a session (muted=false)";
         logger->clearLogs();
         // The test process is not this browser, so the session is muted in the background.
         AudioManager::instance()->applicationsChanged({chrome});
-        QVERIFY(logged("Background mute applied session id=chrome"));
+        QCOMPARE(count(applied), 1);
+        AudioManager::instance()->applicationMuteChanged(chrome.id, true); // The worker confirms.
         // The surviving session loses its path and falls back to a path-less identity,
         // which background mute cannot track. The owned mute change is restored.
-        auto pathless = chrome;
-        pathless.isMuted = true;
+        auto muted = chrome;
+        muted.isMuted = true;
+        auto pathless = muted;
         pathless.executablePath.clear();
         pathless.executableId = ApplicationIdentity::forSession({}, pathless.name);
         AudioManager::instance()->applicationsChanged({pathless});
-        QVERIFY(logged("Background mute restored session id=chrome muted=false"));
-        // No later snapshot restores or mutes it again.
-        logger->clearLogs();
+        QCOMPARE(count(restored), 1);
+        // Repeated path-less snapshots neither restore nor mute again.
         AudioManager::instance()->applicationsChanged({pathless});
-        QVERIFY(!logged("Background mute restored session id=chrome muted=false"));
-        QVERIFY(!logged("Background mute applied session id=chrome"));
+        QCOMPARE(count(restored), 1);
+        QCOMPARE(count(applied), 1);
+        // The path recovers in a snapshot queued before the unmute was processed, so it
+        // still reports the session as muted. The rule must be applied again; otherwise the
+        // pending unmute would leave the background application audible.
+        AudioManager::instance()->applicationsChanged({muted});
+        QCOMPARE(count(applied), 2);
+        // Later stale or confirming snapshots do not request it again.
+        AudioManager::instance()->applicationsChanged({muted});
+        QCOMPARE(count(applied), 2);
+        AudioManager::instance()->applicationMuteChanged(chrome.id, false); // Unmute processed.
+        AudioManager::instance()->applicationMuteChanged(chrome.id, true);  // Mute processed.
+        AudioManager::instance()->applicationsChanged({muted});
+        QCOMPARE(count(applied), 2);
+        QCOMPARE(count(restored), 1);
+        QVERIFY(!loggedSessionId);
     }
     void legacyAppVolumeHotkeysYieldToInstallationHotkeys()
     {

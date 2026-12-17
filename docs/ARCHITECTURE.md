@@ -96,7 +96,7 @@ Per-stream renames and locks keep their name and stream-index keys. ChatMix comm
 
 Optional application-volume memory is also owned by `AudioBridge`. It stores one volume rule per application identity, falls back to a legacy basename rule, and applies it only when a new Core Audio session appears. Policy-generated writes carry a dedicated Core Audio event context so temporary ChatMix and restoration changes update the UI without replacing the remembered normal volume.
 
-`WindowFocusManager` reports the foreground process's identity from the image path it already queries, so background mute distinguishes installations that share a basename. Background mute requires a path identity: path-less sessions and system sounds cannot report focus, so the rule is not offered or applied for them. When a surviving session stops matching a rule, for example because its identity falls back to a path-less one, the bridge restores the mute state it changed.
+`WindowFocusManager` reports the foreground process's identity from the image path it already queries, so background mute distinguishes installations that share a basename. Background mute requires a path identity: path-less sessions and system sounds cannot report focus, so the rule is not offered or applied for them. When a surviving session stops matching a rule, for example because its identity falls back to a path-less one, the bridge restores the mute state it changed. Mute states the bridge has requested count as current until a mute callback or a matching snapshot confirms them, so snapshots queued before a request cannot hide a pending change. Background-mute diagnostics omit session instance IDs, which can contain local paths and user names.
 
 ### Media Sessions
 
