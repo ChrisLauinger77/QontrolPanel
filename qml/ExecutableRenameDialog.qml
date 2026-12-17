@@ -9,6 +9,7 @@ Dialog {
     modal: true
     width: 300
     dim: false
+    property string executableId: ""
     property string originalName: ""
 
     function setNameFieldText(text) {
@@ -37,6 +38,7 @@ Dialog {
 
             Keys.onReturnPressed: {
                 if (AudioBridge.setCustomExecutableName(
+                    executableRenameDialog.executableId,
                     executableRenameDialog.originalName,
                     executableCustomNameField.text.trim()
                 ))
@@ -67,6 +69,7 @@ Dialog {
                 Layout.fillWidth: true
                 onClicked: {
                     if (AudioBridge.setCustomExecutableName(
+                        executableRenameDialog.executableId,
                         executableRenameDialog.originalName,
                         executableCustomNameField.text.trim()
                     ))

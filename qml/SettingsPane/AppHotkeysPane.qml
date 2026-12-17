@@ -51,16 +51,22 @@ ColumnLayout {
 
                     Card {
                         id: hotkeyCard
+                        objectName: "appVolumeHotkeyCard"
                         required property var modelData
                         required property int index
                         width: parent.width
-                        title: hotkeyCard.modelData.executableName
+                        // executableName is an application identity or a legacy basename.
+                        readonly property string executablePath:
+                            KeyboardShortcutManager.appVolumeHotkeyPath(hotkeyCard.modelData.executableName || "")
+                        title: hotkeyCard.modelData.displayName || hotkeyCard.modelData.executableName
+                        // Installation-specific hotkeys show their executable path.
                         description: qsTr("Up %1  Down %2%3")
                                      .arg(Context.getShortcutText(hotkeyCard.modelData.volumeUpModifiers, hotkeyCard.modelData.volumeUpKey))
                                      .arg(Context.getShortcutText(hotkeyCard.modelData.volumeDownModifiers, hotkeyCard.modelData.volumeDownKey))
                                      .arg(hotkeyCard.modelData.volumeStepSize > 0
                                           ? "  " + qsTr("(Step: %1)").arg(hotkeyCard.modelData.volumeStepSize)
                                           : "")
+                                     + (hotkeyCard.executablePath ? "\n" + hotkeyCard.executablePath : "")
 
                         additionalControl: Button {
                             text: qsTr("Remove")
@@ -85,7 +91,11 @@ ColumnLayout {
             property int volUpMods: 0
             property int volDownKey: Qt.Key_unknown
             property int volDownMods: 0
-            property string selectedApp: ""
+            // Bound to the shown row, so model updates while the dialog is open can never
+            // save an installation other than the one displayed.
+            readonly property string selectedApp: appComboBox.currentIndex >= 0 && appComboBox.currentValue !== undefined
+                                                  ? appComboBox.currentValue : ""
+            readonly property string selectedAppName: appComboBox.currentIndex >= 0 ? appComboBox.currentText : ""
             property bool capturingUp: false
             property bool capturingDown: false
             property int customStepSize: 2
@@ -96,7 +106,6 @@ ColumnLayout {
                 volUpMods = 0
                 volDownKey = Qt.Key_unknown
                 volDownMods = 0
-                selectedApp = ""
                 capturingUp = false
                 capturingDown = false
                 customStepSize = 2
@@ -123,14 +132,27 @@ ColumnLayout {
                     Layout.fillWidth: true
                     model: AudioBridge.groupedApplications
                     textRole: "displayName"
-                    valueRole: "executableName"
-                    onCurrentIndexChanged: {
-                        if (currentIndex >= 0) {
-                            Qt.callLater(function() {
-                                addHotkeyDialog.selectedApp = appComboBox.currentValue
-                            })
-                        }
+                    valueRole: "executableId"
+                    // Installations can share a display name; the path tells them apart.
+                    delegate: ItemDelegate {
+                        id: appOption
+                        required property int index
+                        readonly property string executablePath: AudioBridge.getExecutablePath(appComboBox.valueAt(index))
+                        width: ListView.view ? ListView.view.width : appComboBox.width
+                        highlighted: appComboBox.highlightedIndex === index
+                        text: executablePath ? appComboBox.textAt(index) + "\n" + executablePath
+                                             : appComboBox.textAt(index)
                     }
+                }
+
+                Label {
+                    objectName: "selectedAppPath"
+                    Layout.fillWidth: true
+                    text: addHotkeyDialog.selectedApp ? AudioBridge.getExecutablePath(addHotkeyDialog.selectedApp) : ""
+                    visible: text.length > 0
+                    opacity: 0.6
+                    font.pixelSize: 12
+                    elide: Text.ElideMiddle
                 }
 
                 Label {
@@ -305,7 +327,8 @@ ColumnLayout {
                                 addHotkeyDialog.volUpMods,
                                 addHotkeyDialog.volDownKey,
                                 addHotkeyDialog.volDownMods,
-                                addHotkeyDialog.customStepSize
+                                addHotkeyDialog.customStepSize,
+                                addHotkeyDialog.selectedAppName
                             )) {
                                 addHotkeyDialog.close()
                             }

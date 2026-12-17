@@ -73,9 +73,32 @@ When adding a setting, update all relevant layers:
 
 Audio runs in a COM MTA. Native callback targets are invalidated before callback unregistration. Session IDs come from Core Audio's session instance identifier. `audiotypes.h` contains portable values; `audiomodels.*` exposes them to QML and preserves model indexes when row identity is unchanged. `nativeimage.*` provides shared QImage conversion for audio and media workers.
 
-`AudioBridge` still owns grouping and ChatMix policy, while `JsonStore` handles bounded, schema-checked reads and atomic JSON writes. Background mute keys are case-folded and only mute changes owned by this feature are restored.
+`AudioBridge` still owns grouping and ChatMix policy, while `JsonStore` handles bounded, schema-checked reads and atomic JSON writes. Only mute changes owned by background mute are restored.
 
-Optional application-volume memory is also owned by `AudioBridge`. It stores one case-folded volume rule per executable group and applies it only when a new Core Audio session appears. Policy-generated writes carry a dedicated Core Audio event context so temporary ChatMix and restoration changes update the UI without replacing the remembered normal volume.
+#### Application identity
+
+Each session carries three separate values: the display `name`, the executable basename (`executableName`) and an application identity (`executableId`). `applicationidentity.h` derives the identity from the executable path the `AudioWorker` already queries: separators are normalized to `/`, extended-length and NT prefixes are removed, repeated and trailing separators are collapsed, and the result is case-folded. If the process denies the usual path query (for example an elevated application) or the `MAX_PATH` result may be truncated, the worker asks for the full image name with limited query rights and derives the basename from it; a session-provided display name is kept, and a missing one comes from the file's version information or basename. A possibly truncated path that cannot be confirmed is never used as an identity; such sessions use the path-less fallback. Without any path, the identity falls back to `session:` plus the case-folded session display name. System sounds always use `system:sounds`, independent of the UI language.
+
+The application mixer groups by identity. Installations that share a basename, such as Google Chrome, Chromium and Slimjet (`chrome.exe`), are separate top-level entries; sessions of one installation stay grouped. Session models, group volume/mute, audio-level aggregation and targeted model updates are keyed by identity. Rows with equal display names are ordered by identity so data-only snapshots never reset the model. The mixer tooltip, renaming pane, hotkey picker and hotkey list show the executable path to tell such installations apart.
+
+Stream indexes remain scoped to the executable basename, exactly as before. Per-stream renames and locks are keyed by display name and stream index, so installations sharing a basename must never receive the same index; within one group the indexes may therefore have gaps.
+
+#### Application rules
+
+Executable renames, background mute, remembered volumes and app volume hotkeys resolve rules in this order:
+
+1. a rule for the exact identity;
+2. otherwise a legacy rule for the executable basename.
+
+New and edited rules are always stored for the identity. Legacy basename rules from earlier versions are never rewritten implicitly and keep applying to every installation that has no rule of its own; an ambiguous legacy rule therefore applies to all matching installations rather than one chosen arbitrarily. When a user turns a legacy-derived setting off for one installation, an installation-specific override records that: an empty custom name in `executablenames.json`, or a `!`-prefixed identity entry in `backgroundmute.json`. A legacy hotkey controls every installation with that basename that has no hotkey of its own. The policy files keep their existing schemas; identities are stored in the existing key fields and are distinguishable because Windows file names cannot contain `/` or `:`.
+
+Per-stream renames and locks keep their name and stream-index keys. ChatMix communication applications remain name-based by design: they match session or group display names that the user types.
+
+Optional application-volume memory is also owned by `AudioBridge`. It stores one volume rule per application identity, falls back to a legacy basename rule, and applies it only when a new Core Audio session appears. Policy-generated writes carry a dedicated Core Audio event context so temporary ChatMix and restoration changes update the UI without replacing the remembered normal volume.
+
+`WindowFocusManager` reports the foreground process's identity from the image path it already queries, so background mute distinguishes installations that share a basename. Background mute requires a path identity: path-less sessions and system sounds cannot report focus, so the rule is not offered or applied for them. When a surviving session stops matching a rule, for example because its identity falls back to a path-less one, the bridge restores the mute state it changed.
+
+The audio worker performs background-mute changes. Before muting, it reads the session's native mute state, so it also re-mutes a session it owns that was unmuted manually. It keeps a set of the sessions it muted and unmutes only those sessions. Each request reports its result in order: whether it succeeded and whether the worker owns the session's mute afterwards. `BackgroundMuteTracker` (`include/backgroundmutetracker.h`) keeps the newest unanswered request for each session, and otherwise the ownership the worker last reported. The bridge uses that state to decide whether to send another request. A pending request is never overridden by a mute callback or snapshot, because those can be older than the request. Without a pending request, the bridge restores only owned sessions. It requests a mute for every unowned session, and for an owned session that the mixer reports as unmuted. A manual unmute in the background therefore lasts until the next session snapshot or focus change, as before. An unnecessary request only makes the worker check the native state again. A failed request leaves no state that blocks later requests. The bridge retries it up to three times, 500 ms apart, and after that waits for the next focus or session change. Switching between muting and restoring starts a new retry budget. Each timed retry belongs to the failed request that scheduled it. The retry is skipped if a newer request has been sent since, so an earlier attempt's timer cannot spend the retries of a newer attempt. When the worker stops, it restores the sessions it muted. Background-mute diagnostics omit session instance IDs, which can contain local paths and user names.
 
 ### Media Sessions
 

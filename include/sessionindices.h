@@ -5,7 +5,8 @@
 #include <QString>
 
 // Input order is the initial policy order. Surviving sessions keep their index,
-// even when siblings close or the policy's external inputs change.
+// even when siblings close or the policy's external inputs change. Groups are
+// executable basenames, so installations sharing a basename never share an index.
 class SessionIndices
 {
 public:

@@ -1,4 +1,5 @@
 #include "audiomanager.h"
+#include "applicationidentity.h"
 #include "workerthreads.h"
 #include "headsetcontrolbridge.h"
 #include "logmanager.h"
@@ -427,6 +428,13 @@ void AudioWorker::cleanup()
     }
     m_sessionMeterControls.clear();
     m_applicationAudioLevels.clear();
+
+    // Background mute stops with the worker; restore the sessions it muted.
+    for (const QString& appId : std::as_const(m_backgroundMutedSessions)) {
+        if (auto* control = m_sessionVolumeControls.value(appId))
+            control->SetMute(FALSE, nullptr);
+    }
+    m_backgroundMutedSessions.clear();
 
     // Clean up volume controls cache
     for (auto it = m_sessionVolumeControls.begin(); it != m_sessionVolumeControls.end(); ++it) {
@@ -1066,6 +1074,8 @@ void AudioWorker::enumerateApplications()
         IAudioMeterInformation* meterControl;
         QString appId;
         QString executableName;
+        QString executableId;
+        QString executablePath;
         QString finalAppName;
         QString iconPath;
         int volume;
@@ -1203,17 +1213,15 @@ void AudioWorker::enumerateApplications()
         }
         else {
             // Handle regular applications
+            bool pathMayBeTruncated = false;
             HANDLE hProcess = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, processId);
             if (hProcess) {
                 WCHAR exePath[MAX_PATH];
-                if (GetModuleFileNameEx(hProcess, NULL, exePath, MAX_PATH)) {
-                    executablePath = QString::fromWCharArray(exePath);
-                    QFileInfo fileInfo(executablePath);
-                    executableName = fileInfo.baseName();
-
-                    if (!executableName.isEmpty()) {
-                        executableName[0] = executableName[0].toUpper();
-                    }
+                const DWORD pathLength = GetModuleFileNameEx(hProcess, NULL, exePath, MAX_PATH);
+                if (pathLength) {
+                    pathMayBeTruncated = pathLength >= MAX_PATH - 1;
+                    executablePath = QString::fromWCharArray(exePath, pathLength);
+                    executableName = ApplicationIdentity::executableName(executablePath);
 
                     // Try to get better display name from version info
                     QString betterDisplayName = getApplicationDisplayName(executablePath);
@@ -1237,13 +1245,48 @@ void AudioWorker::enumerateApplications()
                 CloseHandle(hProcess);
             }
 
+            // The identity needs the full path even when the process denies VM reads
+            // (for example elevated applications) or the MAX_PATH buffer may have
+            // truncated it.
+            QString identityPath = executablePath;
+            if (identityPath.isEmpty() || pathMayBeTruncated) {
+                // A possibly truncated path is never used as an identity: distinct long
+                // paths could share its prefix, and focus tracking reports full paths.
+                // Without a confirmed full path the session uses the path-less fallback.
+                identityPath.clear();
+                HANDLE limitedProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+                if (limitedProcess) {
+                    std::wstring fullPath(32768, L'\0');
+                    DWORD fullPathLength = static_cast<DWORD>(fullPath.size());
+                    if (QueryFullProcessImageNameW(limitedProcess, 0, fullPath.data(), &fullPathLength))
+                        identityPath = QString::fromWCharArray(fullPath.data(), fullPathLength);
+                    CloseHandle(limitedProcess);
+                }
+            }
+            if (!identityPath.isEmpty() && identityPath != executablePath) {
+                // Legacy basename rules need the basename of the recovered path. A
+                // session-provided display name is kept because per-stream rules use it;
+                // a missing or path-derived one is replaced as in the normal branch.
+                const QString previousExecutableName = executableName;
+                executableName = ApplicationIdentity::executableName(identityPath);
+                if (finalAppName.trimmed().isEmpty()
+                    || (!previousExecutableName.isEmpty() && finalAppName == previousExecutableName)) {
+                    const QString betterDisplayName = getApplicationDisplayName(identityPath);
+                    finalAppName = betterDisplayName.isEmpty() ? executableName : betterDisplayName;
+                }
+            }
+            tempData.executablePath = identityPath;
+            tempData.executableId = ApplicationIdentity::forSession(identityPath, finalAppName);
+
             tempData.appId = tempData.sessionIdentifier;
         }
 
+        if (isSystemSounds)
+            tempData.executableId = ApplicationIdentity::systemSounds();
         tempData.executableName = executableName;
         tempData.finalAppName = finalAppName;
 
-        if (finalAppName.trimmed().isEmpty() || tempData.appId.isEmpty())
+        if (finalAppName.trimmed().isEmpty() || tempData.appId.isEmpty() || tempData.executableId.isEmpty())
         {
             if (tempData.volumeControl)
                 tempData.volumeControl->Release();
@@ -1256,13 +1299,14 @@ void AudioWorker::enumerateApplications()
         tempSessions.append(tempData);
     }
 
+    // Stream indexes stay scoped to the executable basename, as before application
+    // identities existed. Per-stream renames and locks are keyed by display name and
+    // index, so installations sharing a basename must not reuse each other's indexes.
+    // AudioBridge groups the resulting sessions by application identity.
     QMap<QString, QList<TempSessionData*>> executableGroups;
 
     for (int i = 0; i < tempSessions.count(); ++i) {
         TempSessionData& tempData = tempSessions[i];
-        if (!executableGroups.contains(tempData.executableName)) {
-            executableGroups[tempData.executableName] = QList<TempSessionData*>();
-        }
         executableGroups[tempData.executableName].append(&tempData);
     }
 
@@ -1293,6 +1337,8 @@ void AudioWorker::enumerateApplications()
             app.id = tempData->appId;
             app.name = tempData->finalAppName;
             app.executableName = tempData->executableName;
+            app.executableId = tempData->executableId;
+            app.executablePath = tempData->executablePath;
             app.iconPath = tempData->iconPath;
             app.volume = tempData->volume;
             app.isMuted = tempData->isMuted;
@@ -1332,6 +1378,7 @@ void AudioWorker::enumerateApplications()
         systemApp.id = "system_sounds";
         systemApp.name = "System sounds";
         systemApp.executableName = "System sounds";
+        systemApp.executableId = ApplicationIdentity::systemSounds();
         systemApp.volume = 100; // Default volume
         systemApp.isMuted = m_requestedSystemSoundsMute.value_or(false);
         systemApp.iconPath = "";
@@ -1342,6 +1389,8 @@ void AudioWorker::enumerateApplications()
     }
 
     m_applicationAudioLevels.clear();
+    m_backgroundMutedSessions.removeIf(
+        [this](const QString& appId) { return !m_sessionVolumeControls.contains(appId); });
     m_applications = newApplications;
 
     emit applicationsChanged(newApplications);
@@ -1573,6 +1622,38 @@ void AudioWorker::setApplicationMute(const QString& appId, bool mute)
     }
 }
 
+void AudioWorker::setApplicationBackgroundMute(const QString& appId, bool mute, quint64 requestId)
+{
+    // Requests are processed in order and always answered, so the bridge never has to
+    // infer the result from mute callbacks or snapshots that can predate the request.
+    bool succeeded = false;
+    ISimpleAudioVolume* control = m_sessionVolumeControls.value(appId);
+    const bool owned = m_backgroundMutedSessions.contains(appId);
+    if (!mute) {
+        // Only restore sessions this feature muted. A session that is gone needs nothing.
+        if (!owned || !control) {
+            m_backgroundMutedSessions.remove(appId);
+            succeeded = true;
+        } else if (SUCCEEDED(control->SetMute(FALSE, nullptr))) {
+            m_backgroundMutedSessions.remove(appId);
+            succeeded = true;
+        }
+    } else if (control) {
+        // Check the native state even for owned sessions, which can be unmuted manually.
+        BOOL muted = FALSE;
+        if (SUCCEEDED(control->GetMute(&muted))) {
+            // A session muted by someone else stays under the user's control.
+            if (muted)
+                succeeded = true;
+            else if (SUCCEEDED(control->SetMute(TRUE, nullptr))) {
+                m_backgroundMutedSessions.insert(appId);
+                succeeded = true;
+            }
+        }
+    }
+    emit applicationBackgroundMuteFinished(appId, requestId, succeeded, m_backgroundMutedSessions.contains(appId));
+}
+
 bool AudioWorker::isSystemSoundsSession(IAudioSessionControl2* sessionControl) const
 {
     if (!sessionControl) {
@@ -1774,6 +1855,13 @@ void AudioManager::initialize()
         [this, generation](const QString& id, bool value) {
             if (generation == m_generation)
                 emit applicationMuteChanged(id, value);
+        },
+        Qt::QueuedConnection);
+    connect(
+        m_worker, &AudioWorker::applicationBackgroundMuteFinished, this,
+        [this, generation](const QString& id, quint64 requestId, bool succeeded, bool owned) {
+            if (generation == m_generation)
+                emit applicationBackgroundMuteFinished(id, requestId, succeeded, owned);
         },
         Qt::QueuedConnection);
     connect(
@@ -1999,6 +2087,17 @@ void AudioManager::setApplicationMuteAsync(const QString& appId, bool mute)
     if (m_worker) {
         QMetaObject::invokeMethod(m_worker, "setApplicationMute", Qt::QueuedConnection,
                                   Q_ARG(QString, appId), Q_ARG(bool, mute));
+    }
+}
+
+void AudioManager::setApplicationBackgroundMuteAsync(const QString& appId, bool mute, quint64 requestId)
+{
+    if (m_worker) {
+        QMetaObject::invokeMethod(
+            m_worker, [worker = m_worker, appId, mute, requestId] {
+                worker->setApplicationBackgroundMute(appId, mute, requestId);
+            },
+            Qt::QueuedConnection);
     }
 }
 

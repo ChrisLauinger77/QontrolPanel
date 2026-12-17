@@ -1,5 +1,6 @@
 #include "jsonstore.h"
 #include "logmanager.h"
+#include "applicationidentity.h"
 #include "keyboardshortcutmanager.h"
 #include "usersettings.h"
 #include <QCoreApplication>
@@ -12,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <algorithm>
 
 KeyboardShortcutManager* KeyboardShortcutManager::m_instance = nullptr;
 
@@ -341,6 +343,7 @@ void KeyboardShortcutManager::loadAppVolumeHotkeys()
         QJsonObject obj = val.toObject();
         AppVolumeHotkey hotkey;
         hotkey.executableName = obj["executableName"].toString();
+        hotkey.displayName = obj["displayName"].toString();
         hotkey.volumeUpKey = obj["volumeUpKey"].toInt();
         hotkey.volumeUpModifiers = obj["volumeUpModifiers"].toInt();
         hotkey.volumeDownKey = obj["volumeDownKey"].toInt();
@@ -356,6 +359,8 @@ bool KeyboardShortcutManager::saveAppVolumeHotkeys(const QList<AppVolumeHotkey>&
     for (const auto &hotkey : hotkeys) {
         QJsonObject obj;
         obj["executableName"] = hotkey.executableName;
+        if (!hotkey.displayName.isEmpty())
+            obj["displayName"] = hotkey.displayName;
         obj["volumeUpKey"] = hotkey.volumeUpKey;
         obj["volumeUpModifiers"] = hotkey.volumeUpModifiers;
         obj["volumeDownKey"] = hotkey.volumeDownKey;
@@ -415,17 +420,19 @@ void KeyboardShortcutManager::unregisterAppVolumeHotkeys()
     }
 }
 
-bool KeyboardShortcutManager::addAppVolumeHotkey(const QString &executableName, int volUpKey, int volUpMods, int volDownKey, int volDownMods, int volumeStepSize)
+bool KeyboardShortcutManager::addAppVolumeHotkey(const QString &executableName, int volUpKey, int volUpMods, int volDownKey, int volDownMods, int volumeStepSize, const QString &displayName)
 {
     if (executableName.trimmed().isEmpty())
         return false;
     const auto previous = m_appVolumeHotkeys;
     unregisterAppVolumeHotkeys();
+    const QString key = ApplicationIdentity::storedKey(executableName);
     m_appVolumeHotkeys.removeIf([&](const AppVolumeHotkey& item) {
-        return item.executableName.compare(executableName, Qt::CaseInsensitive) == 0;
+        return ApplicationIdentity::storedKey(item.executableName) == key;
     });
     AppVolumeHotkey hotkey;
     hotkey.executableName = executableName;
+    hotkey.displayName = displayName.trimmed();
     hotkey.volumeUpKey = volUpKey;
     hotkey.volumeUpModifiers = volUpMods;
     hotkey.volumeDownKey = volDownKey;
@@ -492,12 +499,29 @@ bool KeyboardShortcutManager::removeAppVolumeHotkey(const QString &executableNam
     return false;
 }
 
+bool KeyboardShortcutManager::hasAppVolumeHotkey(const QString &executableName) const
+{
+    // Same normalization as dispatch, so a native-format path entry overrides legacy hotkeys.
+    const QString key = ApplicationIdentity::storedKey(executableName);
+    return std::any_of(m_appVolumeHotkeys.cbegin(), m_appVolumeHotkeys.cend(), [&](const AppVolumeHotkey& item) {
+        return ApplicationIdentity::storedKey(item.executableName) == key;
+    });
+}
+
+QString KeyboardShortcutManager::appVolumeHotkeyPath(const QString &executableName) const
+{
+    return ApplicationIdentity::isPath(ApplicationIdentity::storedKey(executableName)) ? executableName.trimmed()
+                                                                                       : QString();
+}
+
 QJsonArray KeyboardShortcutManager::appVolumeHotkeysJson() const
 {
     QJsonArray arr;
     for (const auto &hotkey : m_appVolumeHotkeys) {
         QJsonObject obj;
         obj["executableName"] = hotkey.executableName;
+        if (!hotkey.displayName.isEmpty())
+            obj["displayName"] = hotkey.displayName;
         obj["volumeUpKey"] = hotkey.volumeUpKey;
         obj["volumeUpModifiers"] = hotkey.volumeUpModifiers;
         obj["volumeDownKey"] = hotkey.volumeDownKey;

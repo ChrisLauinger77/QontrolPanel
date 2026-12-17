@@ -1098,13 +1098,16 @@ ApplicationWindow {
                                         checkable: true
                                         highlighted: checked
                                         checked: appDelegateRoot.model.allMuted
-                                        ToolTip.text: appDelegateRoot.model.displayName
+                                        // The path distinguishes installations that share a display name.
+                                        ToolTip.text: appDelegateRoot.model.executablePath
+                                                      ? appDelegateRoot.model.displayName + "\n" + appDelegateRoot.model.executablePath
+                                                      : appDelegateRoot.model.displayName
                                         ToolTip.visible: hovered
                                         ToolTip.delay: 1000
                                         opacity: highlighted ? 0.3 : (enabled ? 1 : 0.5)
                                         icon.color: "transparent"
                                         icon.source: appDelegateRoot.model.isSystemSounds ? Constants.systemIcon : appDelegateRoot.model.iconPath
-                                        onClicked: AudioBridge.setExecutableMute(appDelegateRoot.model.executableName, checked)
+                                        onClicked: AudioBridge.setExecutableMute(appDelegateRoot.model.executableId, checked)
                                         Component.onCompleted: palette.accent = palette.button
                                     }
 
@@ -1134,8 +1137,9 @@ ApplicationWindow {
                                                 acceptedButtons: Qt.RightButton
                                                 onClicked: function(mouse) {
                                                     if (mouse.button === Qt.RightButton && !appDelegateRoot.model.isSystemSounds) {
+                                                        executableRenameContextMenu.executableId = appDelegateRoot.model.executableId
                                                         executableRenameContextMenu.originalName = appDelegateRoot.model.executableName
-                                                        executableRenameContextMenu.currentCustomName = AudioBridge.getCustomExecutableName(appDelegateRoot.model.executableName)
+                                                        executableRenameContextMenu.currentCustomName = AudioBridge.getCustomExecutableName(appDelegateRoot.model.executableId, appDelegateRoot.model.executableName)
                                                         executableRenameContextMenu.popup()
                                                     }
                                                 }
@@ -1161,17 +1165,17 @@ ApplicationWindow {
                                             }
                                             onValueChanged: {
                                                 if (!panel.chatMixEffectiveEnabled && pressed) {
-                                                    AudioBridge.setExecutableVolume(appDelegateRoot.model.executableName, value)
+                                                    AudioBridge.setExecutableVolume(appDelegateRoot.model.executableId, value)
                                                 }
                                             }
                                             onPressedChanged: {
                                                 if (!pressed && !panel.chatMixEffectiveEnabled) {
-                                                    AudioBridge.setExecutableVolume(appDelegateRoot.model.executableName, value)
+                                                    AudioBridge.setExecutableVolume(appDelegateRoot.model.executableId, value)
                                                 }
                                             }
                                             onWheelChanged: {
                                                 if (!panel.chatMixEffectiveEnabled) {
-                                                    AudioBridge.setExecutableVolume(appDelegateRoot.model.executableName, value)
+                                                    AudioBridge.setExecutableVolume(appDelegateRoot.model.executableId, value)
                                                 }
                                             }
                                         }
@@ -1197,7 +1201,7 @@ ApplicationWindow {
 
                                 ApplicationsListView {
                                     id: individualAppsRect
-                                    model: AudioBridge.getSessionsForExecutable(appDelegateRoot.model.executableName)
+                                    model: AudioBridge.getSessionsForExecutable(appDelegateRoot.model.executableId)
                                     executableName: appDelegateRoot.model.executableName
                                     nativeBackdropActive: panel.nativeBackdropActive
 
@@ -1441,6 +1445,7 @@ ApplicationWindow {
     ExecutableRenameDialog {
         id: executableRenameDialog
         anchors.centerIn: parent
+        executableId: executableRenameContextMenu.executableId
         originalName: executableRenameContextMenu.originalName
         onOpened: {
             setNameFieldText(executableRenameContextMenu.currentCustomName)

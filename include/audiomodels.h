@@ -28,6 +28,8 @@ public:
         IsMutedRole,
         StreamIndexRole,
         IsSystemSoundsRole,
+        ExecutableIdRole,
+        ExecutablePathRole,
     };
     Q_ENUM(ApplicationRoles)
 
@@ -105,6 +107,8 @@ private:
 // ApplicationGroup - Group of sessions for the same executable
 // ============================================================================
 struct ApplicationGroup {
+    QString executableId;
+    QString executablePath;
     QString executableName;
     QString displayName;
     QString iconPath;
@@ -118,7 +122,7 @@ struct ApplicationGroup {
 };
 
 // ============================================================================
-// GroupedApplicationModel - Applications grouped by executable
+// GroupedApplicationModel - Applications grouped by application identity
 // ============================================================================
 class GroupedApplicationModel : public QAbstractListModel
 {
@@ -135,7 +139,9 @@ public:
         AllMutedRole,
         SessionCountRole,
         AverageAudioLevelRole,
-        IsSystemSoundsRole
+        IsSystemSoundsRole,
+        ExecutableIdRole,
+        ExecutablePathRole
     };
     Q_ENUM(GroupRoles)
 
@@ -149,16 +155,16 @@ public:
     // Model management
     void setGroups(const QList<ApplicationGroup>& groups);
     QList<ApplicationGroup> getGroups() const { return m_groups; }
-    void updateGroupVolume(const QString& executableName, int averageVolume);
-    void updateGroupMute(const QString& executableName, bool anyMuted, bool allMuted);
-    void updateGroupAudioLevel(const QString& executableName, int averageAudioLevel);
+    void updateGroupVolume(const QString& executableId, int averageVolume);
+    void updateGroupMute(const QString& executableId, bool anyMuted, bool allMuted);
+    void updateGroupAudioLevel(const QString& executableId, int averageAudioLevel);
 
 private:
     QList<ApplicationGroup> m_groups;
 };
 
 // ============================================================================
-// ExecutableSessionModel - Sessions for a specific executable
+// ExecutableSessionModel - Sessions for a specific application identity
 // ============================================================================
 class ExecutableSessionModel : public QAbstractListModel
 {
@@ -174,7 +180,9 @@ public:
         VolumeRole,
         IsMutedRole,
         StreamIndexRole,
-        IsSystemSoundsRole
+        IsSystemSoundsRole,
+        ExecutableIdRole,
+        ExecutablePathRole
     };
     Q_ENUM(SessionRoles)
 

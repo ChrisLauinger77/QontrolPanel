@@ -6,6 +6,7 @@
 #include "audiotypes.h"
 #include "sessionindices.h"
 #include <QMap>
+#include <QSet>
 #include <QAbstractListModel>
 #include <QThread>
 #include <QPointer>
@@ -66,6 +67,7 @@ public slots:
     void setInputMute(bool mute);
     void setApplicationVolume(const QString& appId, int volume, bool policyGenerated = false);
     void setApplicationMute(const QString& appId, bool mute);
+    void setApplicationBackgroundMute(const QString& appId, bool mute, quint64 requestId);
     void setDefaultDevice(const QString& deviceId, bool isInput, bool forCommunications = false);
     void onVolumeChanged(AudioWorker::DataFlow dataFlow, float volume, bool muted);
     void onSessionCreated();
@@ -89,6 +91,7 @@ signals:
     void applicationsChanged(const QList<AudioApplication>& applications);
     void applicationVolumeChanged(const QString& appId, int volume, bool policyGenerated);
     void applicationMuteChanged(const QString& appId, bool muted);
+    void applicationBackgroundMuteFinished(const QString& appId, quint64 requestId, bool succeeded, bool owned);
     void devicesChanged(const QList<AudioDevice>& devices);
     void deviceAdded(const AudioDevice& device);
     void deviceRemoved(const QString& deviceId);
@@ -128,6 +131,8 @@ private:
     bool m_outputMuted;
     bool m_inputMuted;
     std::optional<bool> m_requestedSystemSoundsMute;
+    // Sessions muted by background mute; only these are unmuted when it is released.
+    QSet<QString> m_backgroundMutedSessions;
     QList<AudioApplication> m_applications;
     SessionIndices m_streamIndices;
     QList<AudioDevice> m_devices;
@@ -290,6 +295,7 @@ public:
     void setInputMuteAsync(bool mute);
     void setApplicationVolumeAsync(const QString& appId, int volume, bool policyGenerated = false);
     void setApplicationMuteAsync(const QString& appId, bool mute);
+    void setApplicationBackgroundMuteAsync(const QString& appId, bool mute, quint64 requestId);
     void setDefaultDeviceAsync(const QString& deviceId, bool isInput, bool forCommunications = false);
 
     // Cached values (thread-safe)
@@ -316,6 +322,7 @@ signals:
     void applicationsChanged(const QList<AudioApplication>& applications);
     void applicationVolumeChanged(const QString& appId, int volume, bool policyGenerated);
     void applicationMuteChanged(const QString& appId, bool muted);
+    void applicationBackgroundMuteFinished(const QString& appId, quint64 requestId, bool succeeded, bool owned);
     void devicesChanged(const QList<AudioDevice>& devices);
     void deviceAdded(const AudioDevice& device);
     void deviceRemoved(const QString& deviceId);

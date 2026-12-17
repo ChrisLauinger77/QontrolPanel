@@ -50,6 +50,10 @@ QVariant ApplicationModel::data(const QModelIndex &index, int role) const
         return app.streamIndex;
     case IsSystemSoundsRole:
         return app.isSystemSounds;
+    case ExecutableIdRole:
+        return app.executableId;
+    case ExecutablePathRole:
+        return app.executablePath;
     default:
         return QVariant();
     }
@@ -66,6 +70,8 @@ QHash<int, QByteArray> ApplicationModel::roleNames() const
     roles[IsMutedRole] = "isMuted";
     roles[StreamIndexRole] = "streamIndex";
     roles[IsSystemSoundsRole] = "isSystemSounds";
+    roles[ExecutableIdRole] = "executableId";
+    roles[ExecutablePathRole] = "executablePath";
     return roles;
 }
 
@@ -85,13 +91,19 @@ void ApplicationModel::setApplications(const QList<AudioApplication>& applicatio
         }
     }
 
-    // Sort by name first, then by streamIndex for apps with the same name
+    // Sort by name, stream index, identity, then session. The total order keeps rows
+    // stable when separate installations share a display name.
     std::sort(sortedApplications.begin(), sortedApplications.end(),
               [](const AudioApplication& a, const AudioApplication& b) {
-                  if (a.name.toLower() == b.name.toLower()) {
+                  const QString aName = a.name.toLower();
+                  const QString bName = b.name.toLower();
+                  if (aName != bName)
+                      return aName < bName;
+                  if (a.streamIndex != b.streamIndex)
                       return a.streamIndex < b.streamIndex;
-                  }
-                  return a.name.toLower() < b.name.toLower();
+                  if (a.executableId != b.executableId)
+                      return a.executableId < b.executableId;
+                  return a.id < b.id;
               });
 
     if (hasSystemSounds) {
@@ -322,6 +334,10 @@ QVariant GroupedApplicationModel::data(const QModelIndex &index, int role) const
         return group.averageAudioLevel;
     case IsSystemSoundsRole:
         return group.isSystemSounds;
+    case ExecutableIdRole:
+        return group.executableId;
+    case ExecutablePathRole:
+        return group.executablePath;
     default:
         return QVariant();
     }
@@ -339,12 +355,14 @@ QHash<int, QByteArray> GroupedApplicationModel::roleNames() const
     roles[SessionCountRole] = "sessionCount";
     roles[AverageAudioLevelRole] = "averageAudioLevel";
     roles[IsSystemSoundsRole] = "isSystemSounds";
+    roles[ExecutableIdRole] = "executableId";
+    roles[ExecutablePathRole] = "executablePath";
     return roles;
 }
 
 void GroupedApplicationModel::setGroups(const QList<ApplicationGroup>& groups)
 {
-    const bool stable = sameRows(m_groups, groups, [](const auto& item) { return item.executableName; });
+    const bool stable = sameRows(m_groups, groups, [](const auto& item) { return item.executableId; });
     if (!stable)
     beginResetModel();
     m_groups = groups;
@@ -354,10 +372,10 @@ void GroupedApplicationModel::setGroups(const QList<ApplicationGroup>& groups)
         emit dataChanged(index(0, 0), index(m_groups.size() - 1, 0));
 }
 
-void GroupedApplicationModel::updateGroupVolume(const QString& executableName, int averageVolume)
+void GroupedApplicationModel::updateGroupVolume(const QString& executableId, int averageVolume)
 {
     for (int i = 0; i < m_groups.count(); ++i) {
-        if (m_groups[i].executableName == executableName) {
+        if (m_groups[i].executableId == executableId) {
             m_groups[i].averageVolume = averageVolume;
             QModelIndex modelIndex = createIndex(i, 0);
             emit dataChanged(modelIndex, modelIndex, {AverageVolumeRole});
@@ -366,10 +384,10 @@ void GroupedApplicationModel::updateGroupVolume(const QString& executableName, i
     }
 }
 
-void GroupedApplicationModel::updateGroupMute(const QString& executableName, bool anyMuted, bool allMuted)
+void GroupedApplicationModel::updateGroupMute(const QString& executableId, bool anyMuted, bool allMuted)
 {
     for (int i = 0; i < m_groups.count(); ++i) {
-        if (m_groups[i].executableName == executableName) {
+        if (m_groups[i].executableId == executableId) {
             m_groups[i].anyMuted = anyMuted;
             m_groups[i].allMuted = allMuted;
             QModelIndex modelIndex = createIndex(i, 0);
@@ -379,10 +397,10 @@ void GroupedApplicationModel::updateGroupMute(const QString& executableName, boo
     }
 }
 
-void GroupedApplicationModel::updateGroupAudioLevel(const QString& executableName, int averageAudioLevel)
+void GroupedApplicationModel::updateGroupAudioLevel(const QString& executableId, int averageAudioLevel)
 {
     for (int i = 0; i < m_groups.count(); ++i) {
-        if (m_groups[i].executableName == executableName) {
+        if (m_groups[i].executableId == executableId) {
             if (m_groups[i].averageAudioLevel != averageAudioLevel) {
                 m_groups[i].averageAudioLevel = averageAudioLevel;
                 QModelIndex modelIndex = createIndex(i, 0);
@@ -432,6 +450,10 @@ QVariant ExecutableSessionModel::data(const QModelIndex &index, int role) const
         return session.streamIndex;
     case IsSystemSoundsRole:
         return session.isSystemSounds;
+    case ExecutableIdRole:
+        return session.executableId;
+    case ExecutablePathRole:
+        return session.executablePath;
     default:
         return QVariant();
     }
@@ -448,6 +470,8 @@ QHash<int, QByteArray> ExecutableSessionModel::roleNames() const
     roles[IsMutedRole] = "isMuted";
     roles[StreamIndexRole] = "streamIndex";
     roles[IsSystemSoundsRole] = "isSystemSounds";
+    roles[ExecutableIdRole] = "executableId";
+    roles[ExecutablePathRole] = "executablePath";
     return roles;
 }
 

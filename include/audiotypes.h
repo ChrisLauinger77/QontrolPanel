@@ -7,11 +7,13 @@ struct AudioApplication
 {
     QString id;             // Core Audio session instance identifier
     QString name;           // Display name
-    QString executableName; // Executable name
+    QString executableName; // Executable basename for display and legacy basename rules
+    QString executableId;   // Normalized application identity, see applicationidentity.h
+    QString executablePath; // Executable path as reported by Windows, empty if unavailable
     QString iconPath;       // Base64 encoded icon
     int volume;             // 0-100
     bool isMuted;           // Mute state
-    int streamIndex;        // Index within the same executable (0, 1, 2, ...)
+    int streamIndex;        // Index within the same executable name (0, 1, 2, ...)
     bool isSystemSounds;    // Stable internal flag for Windows system sounds
 
     AudioApplication() : volume(0), isMuted(false), streamIndex(0), isSystemSounds(false) {}
