@@ -77,9 +77,11 @@ Audio runs in a COM MTA. Native callback targets are invalidated before callback
 
 #### Application identity
 
-Each session carries three separate values: the display `name`, the executable basename (`executableName`) and an application identity (`executableId`). `applicationidentity.h` derives the identity from the executable path the `AudioWorker` already queries: separators are normalized to `/`, extended-length and NT prefixes are removed, repeated and trailing separators are collapsed, and the result is case-folded. If the process denies the usual path query (for example an elevated application) or the `MAX_PATH` result may be truncated, the worker asks for the full image name with limited query rights; names and icons keep their previous sources. Without any path, the identity falls back to `session:` plus the case-folded session display name. System sounds always use `system:sounds`, independent of the UI language.
+Each session carries three separate values: the display `name`, the executable basename (`executableName`) and an application identity (`executableId`). `applicationidentity.h` derives the identity from the executable path the `AudioWorker` already queries: separators are normalized to `/`, extended-length and NT prefixes are removed, repeated and trailing separators are collapsed, and the result is case-folded. If the process denies the usual path query (for example an elevated application) or the `MAX_PATH` result may be truncated, the worker asks for the full image name with limited query rights and derives the basename from it; a session-provided display name is kept, and a missing one comes from the file's version information or basename. Without any path, the identity falls back to `session:` plus the case-folded session display name. System sounds always use `system:sounds`, independent of the UI language.
 
-The application mixer groups by identity. Installations that share a basename, such as Google Chrome, Chromium and Slimjet (`chrome.exe`), are separate top-level entries; sessions of one installation stay grouped. Stream indexes, session models, group volume/mute, audio-level aggregation and targeted model updates are keyed by identity. Rows with equal display names are ordered by identity so data-only snapshots never reset the model. The mixer tooltip, renaming pane and hotkey list show the executable path to tell such installations apart.
+The application mixer groups by identity. Installations that share a basename, such as Google Chrome, Chromium and Slimjet (`chrome.exe`), are separate top-level entries; sessions of one installation stay grouped. Session models, group volume/mute, audio-level aggregation and targeted model updates are keyed by identity. Rows with equal display names are ordered by identity so data-only snapshots never reset the model. The mixer tooltip, renaming pane, hotkey picker and hotkey list show the executable path to tell such installations apart.
+
+Stream indexes remain scoped to the executable basename, exactly as before. Per-stream renames and locks are keyed by display name and stream index, so installations sharing a basename must never receive the same index; within one group the indexes may therefore have gaps.
 
 #### Application rules
 
@@ -94,7 +96,7 @@ Per-stream renames and locks keep their name and stream-index keys. ChatMix comm
 
 Optional application-volume memory is also owned by `AudioBridge`. It stores one volume rule per application identity, falls back to a legacy basename rule, and applies it only when a new Core Audio session appears. Policy-generated writes carry a dedicated Core Audio event context so temporary ChatMix and restoration changes update the UI without replacing the remembered normal volume.
 
-`WindowFocusManager` reports the foreground process's identity from the image path it already queries, so background mute distinguishes installations that share a basename.
+`WindowFocusManager` reports the foreground process's identity from the image path it already queries, so background mute distinguishes installations that share a basename. Background mute requires a path identity: path-less sessions and system sounds cannot report focus, so the rule is not offered or applied for them.
 
 ### Media Sessions
 

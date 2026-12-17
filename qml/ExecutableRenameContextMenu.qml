@@ -27,6 +27,7 @@ Menu {
     MenuItem {
         text: qsTr("Mute in Background")
         checkable: true
+        enabled: AudioBridge.canMuteInBackground(executableRenameContextMenu.executableId)
         checked: AudioBridge.isApplicationMutedInBackground(executableRenameContextMenu.executableId,
                                                             executableRenameContextMenu.originalName)
         onTriggered: {

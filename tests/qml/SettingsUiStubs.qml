@@ -11,8 +11,11 @@ QtObject {
     property bool darkMode: true
     property string lastError: ""
     property var commAppsList: []
+    // Two installations sharing a display name must remain distinguishable.
     property var groupedApplications: [{displayName: "Test app", executableName: "test-app",
-                                        executableId: "c:/test/test-app.exe", executablePath: "C:\\Test\\test-app.exe"}]
+                                        executableId: "c:/test/test-app.exe", executablePath: "C:\\Test\\test-app.exe"},
+                                       {displayName: "Test app", executableName: "test-app",
+                                        executableId: "c:/portable/test-app.exe", executablePath: "C:\\Portable\\test-app.exe"}]
     property var appVolumeHotkeys: []
     property bool globalShortcutsSuspended: false
     property int applyCount: 0
@@ -22,6 +25,10 @@ QtObject {
     function applyChatMixToApplications(value) { applyCount++; appliedVolume = value }
     function restoreOriginalVolumes() { restoreCount++ }
     function clearRememberedApplicationVolumes() { clearRememberedVolumesCount++; return true }
+    function getExecutablePath(executableId) {
+        const app = groupedApplications.find(item => item.executableId === executableId)
+        return app ? app.executablePath : ""
+    }
     function getShortcutState() { return false }
     function setStartupShortcut(value) {}
     function setStyle(value) {}

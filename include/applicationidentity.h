@@ -43,6 +43,18 @@ namespace ApplicationIdentity
         return result.toCaseFolded();
     }
 
+    // Executable basename as used by legacy rules: the file name up to its first dot,
+    // with an upper-case first letter ("C:\\Apps\\chrome.exe" -> "Chrome").
+    inline QString executableName(const QString& executablePath)
+    {
+        QString name = executablePath.trimmed();
+        name = name.mid(qMax(name.lastIndexOf(QLatin1Char('/')), name.lastIndexOf(QLatin1Char('\\'))) + 1);
+        name = name.left(name.indexOf(QLatin1Char('.')));
+        if (!name.isEmpty())
+            name[0] = name[0].toUpper();
+        return name;
+    }
+
     // The identity used to group sessions. Without an executable path, sessions
     // fall back to their non-empty session display name, which is stable across
     // restarts and never merges sessions whose names differ.

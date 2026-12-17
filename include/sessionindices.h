@@ -6,7 +6,7 @@
 
 // Input order is the initial policy order. Surviving sessions keep their index,
 // even when siblings close or the policy's external inputs change. Groups are
-// application identities, so installations sharing a basename are indexed separately.
+// executable basenames, so installations sharing a basename never share an index.
 class SessionIndices
 {
 public:
@@ -42,7 +42,7 @@ public:
             }
         }
     }
-    int index(const QString& identity, const QString& id) const { return m_indices.value(identity).value(id, -1); }
+    int index(const QString& executable, const QString& id) const { return m_indices.value(executable).value(id, -1); }
 
 private:
     QMap<QString, QMap<QString, int>> m_indices;

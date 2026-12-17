@@ -113,7 +113,9 @@ void WindowFocusManager::onApplicationFocusChanged(const QString& executableId, 
 
 bool WindowFocusManager::isApplicationMutedInBackground(const QString& executableId, const QString& executableName) const
 {
-    if (ApplicationIdentity::isIdentity(executableId) && m_backgroundMutedApps.contains("!" + executableId))
+    // Focus is tracked by executable path. Without one, a muted session could never
+    // be restored by focusing it, so the rule does not apply.
+    if (!ApplicationIdentity::isPath(executableId) || m_backgroundMutedApps.contains("!" + executableId))
         return false;
     return !ApplicationIdentity::resolveRuleKey(executableId, executableName, [this](const QString& key) {
         return m_backgroundMutedApps.contains(key);
@@ -123,7 +125,7 @@ bool WindowFocusManager::isApplicationMutedInBackground(const QString& executabl
 bool WindowFocusManager::setApplicationMutedInBackground(const QString& executableId, const QString& executableName,
                                                          bool muted)
 {
-    if (!ApplicationIdentity::isIdentity(executableId))
+    if (!ApplicationIdentity::isPath(executableId))
         return false;
     if (isApplicationMutedInBackground(executableId, executableName) == muted)
         return true;

@@ -133,6 +133,16 @@ ColumnLayout {
                     model: AudioBridge.groupedApplications
                     textRole: "displayName"
                     valueRole: "executableId"
+                    // Installations can share a display name; the path tells them apart.
+                    delegate: ItemDelegate {
+                        id: appOption
+                        required property int index
+                        readonly property string executablePath: AudioBridge.getExecutablePath(appComboBox.valueAt(index))
+                        width: ListView.view ? ListView.view.width : appComboBox.width
+                        highlighted: appComboBox.highlightedIndex === index
+                        text: executablePath ? appComboBox.textAt(index) + "\n" + executablePath
+                                             : appComboBox.textAt(index)
+                    }
                     onCurrentIndexChanged: {
                         if (currentIndex >= 0) {
                             Qt.callLater(function() {
@@ -141,6 +151,16 @@ ColumnLayout {
                             })
                         }
                     }
+                }
+
+                Label {
+                    objectName: "selectedAppPath"
+                    Layout.fillWidth: true
+                    text: addHotkeyDialog.selectedApp ? AudioBridge.getExecutablePath(addHotkeyDialog.selectedApp) : ""
+                    visible: text.length > 0
+                    opacity: 0.6
+                    font.pixelSize: 12
+                    elide: Text.ElideMiddle
                 }
 
                 Label {

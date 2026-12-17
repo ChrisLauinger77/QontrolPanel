@@ -646,6 +646,29 @@ private slots:
         QTRY_VERIFY(!dialog->property("visible").toBool());
     }
 
+    void hotkeyPickerDistinguishesInstallations()
+    {
+        // The fixture has two installations that share the display name "Test app".
+        QVERIFY(loadPane("AppHotkeysPane"));
+        auto* context = qmlContext(m_pane.get());
+        QVERIFY(context);
+        auto* dialog = context->objectForName("addHotkeyDialog");
+        auto* comboBox = context->objectForName("appComboBox");
+        QVERIFY(dialog && comboBox);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(comboBox->property("count").toInt(), 2);
+        QVERIFY(comboBox->setProperty("currentIndex", 1));
+        QTRY_COMPARE(dialog->property("selectedApp").toString(), QString("c:/portable/test-app.exe"));
+        QCOMPARE(dialog->property("selectedAppName").toString(), QString("Test app"));
+        QVERIFY(findObject(dialog, "text", "C:\\Portable\\test-app.exe"));
+        QVERIFY(comboBox->setProperty("currentIndex", 0));
+        QTRY_COMPARE(dialog->property("selectedApp").toString(), QString("c:/test/test-app.exe"));
+        QVERIFY(findObject(dialog, "text", "C:\\Test\\test-app.exe"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+    }
+
     void overlayPositionBounds_data()
     {
         QTest::addColumn<int>("requested");

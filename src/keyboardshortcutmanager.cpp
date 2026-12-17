@@ -1,5 +1,6 @@
 #include "jsonstore.h"
 #include "logmanager.h"
+#include "applicationidentity.h"
 #include "keyboardshortcutmanager.h"
 #include "usersettings.h"
 #include <QCoreApplication>
@@ -425,8 +426,9 @@ bool KeyboardShortcutManager::addAppVolumeHotkey(const QString &executableName, 
         return false;
     const auto previous = m_appVolumeHotkeys;
     unregisterAppVolumeHotkeys();
+    const QString key = ApplicationIdentity::storedKey(executableName);
     m_appVolumeHotkeys.removeIf([&](const AppVolumeHotkey& item) {
-        return item.executableName.compare(executableName, Qt::CaseInsensitive) == 0;
+        return ApplicationIdentity::storedKey(item.executableName) == key;
     });
     AppVolumeHotkey hotkey;
     hotkey.executableName = executableName;
@@ -499,8 +501,10 @@ bool KeyboardShortcutManager::removeAppVolumeHotkey(const QString &executableNam
 
 bool KeyboardShortcutManager::hasAppVolumeHotkey(const QString &executableName) const
 {
+    // Same normalization as dispatch, so a native-format path entry overrides legacy hotkeys.
+    const QString key = ApplicationIdentity::storedKey(executableName);
     return std::any_of(m_appVolumeHotkeys.cbegin(), m_appVolumeHotkeys.cend(), [&](const AppVolumeHotkey& item) {
-        return item.executableName.compare(executableName, Qt::CaseInsensitive) == 0;
+        return ApplicationIdentity::storedKey(item.executableName) == key;
     });
 }
 

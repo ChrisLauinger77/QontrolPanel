@@ -1851,6 +1851,25 @@ private slots:
         QVERIFY(!groupIndex(groups, chromium.executableId).isValid());
         QVERIFY(groupIndex(groups, chromeA.executableId).isValid());
     }
+    void sameNamedInstallationsKeepSeparateStreamRules()
+    {
+        m_shortcuts.reset(KeyboardShortcutManager::instance());
+        m_audio.reset(AudioBridge::instance());
+        // Both installations report the same display name. The worker indexes streams
+        // per basename, so they receive different indexes (see SessionIndices tests).
+        const auto stable = testSession("stable", "Browser", chromePath, 50, 0);
+        const auto portable = testSession("portable", "Browser", chromiumPath, 50, 1);
+        AudioManager::instance()->applicationsChanged({stable, portable});
+        QCOMPARE(m_audio->groupedApplications()->rowCount(), 2);
+        QCOMPARE(m_audio->getSessionsForExecutable(portable.executableId)->index(0, 0)
+                     .data(ExecutableSessionModel::StreamIndexRole).toInt(), 1);
+        QVERIFY(m_audio->setApplicationLocked("Browser", portable.streamIndex, true));
+        QVERIFY(m_audio->setCustomApplicationName("Browser", stable.streamIndex, "Stable browser"));
+        QVERIFY(m_audio->isApplicationLocked("Browser", portable.streamIndex));
+        QVERIFY(!m_audio->isApplicationLocked("Browser", stable.streamIndex));
+        QCOMPARE(m_audio->getDisplayNameForApplication("Browser", stable.streamIndex), QString("Stable browser"));
+        QCOMPARE(m_audio->getDisplayNameForApplication("Browser", portable.streamIndex), QString("Browser"));
+    }
     void legacyExecutableRenamesApplyUntilInstallationOverrides()
     {
         const QString path = m_shortcutDataDirectory + "/executablenames.json";
@@ -1932,6 +1951,15 @@ private slots:
         QVERIFY(!m_audio->isApplicationMutedInBackground(chromium.executableId, "Chrome"));
         QVERIFY(m_audio->isApplicationMutedInBackground(chrome.executableId, "Chrome"));
         QVERIFY(!m_audio->setApplicationMutedInBackground("", "Chrome", true));
+        // Focus is tracked by path, so path-less sessions and system sounds cannot be
+        // muted in the background; a legacy rule does not reach them either.
+        const QString pathless = ApplicationIdentity::forSession({}, "Chrome");
+        QVERIFY(m_audio->canMuteInBackground(chrome.executableId));
+        QVERIFY(!m_audio->canMuteInBackground(pathless));
+        QVERIFY(!m_audio->canMuteInBackground(ApplicationIdentity::systemSounds()));
+        QVERIFY(!m_audio->setApplicationMutedInBackground(pathless, "Chrome", true));
+        QVERIFY(!m_audio->setApplicationMutedInBackground(ApplicationIdentity::systemSounds(), "System sounds", true));
+        QVERIFY(!m_audio->isApplicationMutedInBackground(pathless, "Chrome"));
         const auto slimjetId = ApplicationIdentity::normalizePath(slimjetPath);
         QVERIFY(m_audio->isApplicationMutedInBackground(slimjetId, "Chrome"));
         QJsonArray mutedApps = JsonStore::load(backgroundMute, "backgroundMutedApps").object()
@@ -1971,8 +1999,10 @@ private slots:
             return entry;
         };
         QVERIFY(QDir().mkpath(m_shortcutDataDirectory));
-        QVERIFY(JsonStore::save(m_shortcutDataDirectory + "/appvolumehotkeys.json",
-                                QJsonDocument(QJsonArray{hotkey("Chrome", {}), hotkey(chromium.executableId, "Chromium")})));
+        // The Slimjet entry uses a native-format path; it must still override the legacy hotkey.
+        const QJsonArray stored{hotkey("Chrome", {}), hotkey(chromium.executableId, "Chromium"),
+                                hotkey(slimjetPath, "Slimjet")};
+        QVERIFY(JsonStore::save(m_shortcutDataDirectory + "/appvolumehotkeys.json", QJsonDocument(stored)));
         m_shortcuts.reset(KeyboardShortcutManager::instance());
         m_audio.reset(AudioBridge::instance());
         AudioManager::instance()->applicationsChanged({chrome, chromium, slimjet});
@@ -1981,21 +2011,22 @@ private slots:
             return groupIndex(groups, app.executableId).data(GroupedApplicationModel::AverageVolumeRole).toInt();
         };
         // The QML list mirrors the persisted entries, including the optional display name.
-        const QJsonArray listed = m_shortcuts->appVolumeHotkeysJson();
-        QCOMPARE(listed, (QJsonArray{hotkey("Chrome", {}), hotkey(chromium.executableId, "Chromium")}));
+        QCOMPARE(m_shortcuts->appVolumeHotkeysJson(), stored);
         QVERIFY(m_shortcuts->hasAppVolumeHotkey(chromium.executableId));
+        QVERIFY(m_shortcuts->hasAppVolumeHotkey(slimjet.executableId));
         QVERIFY(!m_shortcuts->hasAppVolumeHotkey(chrome.executableId));
 
-        // The legacy hotkey controls installations without their own hotkey.
+        // The legacy hotkey controls only installations without their own hotkey.
         emit m_shortcuts->appVolumeHotkeyPressed("Chrome", true, 10);
         QCOMPARE(volume(chrome), 60);
-        QCOMPARE(volume(slimjet), 60);
+        QCOMPARE(volume(slimjet), 50);
         QCOMPARE(volume(chromium), 50);
-        // The installation hotkey controls exactly that installation.
+        // Installation hotkeys control exactly that installation, in either path format.
         emit m_shortcuts->appVolumeHotkeyPressed(chromium.executableId, false, 10);
+        emit m_shortcuts->appVolumeHotkeyPressed(slimjetPath, true, 10);
         QCOMPARE(volume(chromium), 40);
-        QCOMPARE(volume(chrome), 60);
         QCOMPARE(volume(slimjet), 60);
+        QCOMPARE(volume(chrome), 60);
     }
 #endif
 #ifdef QONTROLPANEL_LANGUAGE_TESTS
@@ -2332,6 +2363,11 @@ private slots:
         // System sounds keep a fixed identity independent of the UI language.
         QVERIFY(ApplicationIdentity::isIdentity(ApplicationIdentity::systemSounds()));
         QVERIFY(!ApplicationIdentity::isPath(ApplicationIdentity::systemSounds()));
+        // Legacy rules match the basename, including one recovered from a full path.
+        QCOMPARE(ApplicationIdentity::executableName(chromePath), QString("Chrome"));
+        QCOMPARE(ApplicationIdentity::executableName("//server/apps/my.tool.exe"), QString("My"));
+        QCOMPARE(ApplicationIdentity::executableName("C:\\Apps\\Player"), QString("Player"));
+        QCOMPARE(ApplicationIdentity::executableName({}), QString());
         // Legacy basename keys are never identities.
         for (const QString& legacy : {"chrome", "Chrome", "System sounds", "my.app"}) {
             QVERIFY(!ApplicationIdentity::isIdentity(ApplicationIdentity::storedKey(legacy)));
@@ -2362,26 +2398,39 @@ private slots:
         rules.remove("chrome");
         QCOMPARE(resolve(chrome, "Chrome"), QString());
     }
-    void sameBasenameInstallationsKeepIndependentStreamIndexes()
+    void sameBasenameInstallationsNeverShareStreamIndexes()
     {
-        const QString chrome = ApplicationIdentity::normalizePath(chromePath);
-        const QString chromium = ApplicationIdentity::normalizePath(chromiumPath);
+        // The audio worker indexes streams per basename, as before identities existed.
+        // Per-stream renames and locks use display name plus index, so two installations
+        // with the same display name must never receive the same index.
+        const QString basename = ApplicationIdentity::executableName(chromePath);
         SessionIndices indices;
-        indices.update({{chromium, "chromium-a"}, {chrome, "chrome-a"}, {chrome, "chrome-b"}});
-        QCOMPARE(indices.index(chrome, "chrome-a"), 0);
-        QCOMPARE(indices.index(chrome, "chrome-b"), 1);
-        QCOMPARE(indices.index(chromium, "chromium-a"), 0);
-        // Sessions appearing in, or leaving, one installation do not renumber the other.
-        indices.update({{chromium, "chromium-b"}, {chromium, "chromium-a"}, {chrome, "chrome-b"}});
-        QCOMPARE(indices.index(chrome, "chrome-b"), 1);
-        QCOMPARE(indices.index(chrome, "chrome-a"), -1);
-        QCOMPARE(indices.index(chromium, "chromium-a"), 0);
-        QCOMPARE(indices.index(chromium, "chromium-b"), 1);
-        indices.update({{chrome, "chrome-c"}, {chrome, "chrome-b"}, {chromium, "chromium-b"}});
-        QCOMPARE(indices.index(chrome, "chrome-c"), 0);
-        QCOMPARE(indices.index(chrome, "chrome-b"), 1);
-        QCOMPARE(indices.index(chromium, "chromium-b"), 1);
-        QCOMPARE(indices.index(chromium, "chromium-a"), -1);
+        const auto unique = [&](const QStringList& live) {
+            QSet<int> used;
+            for (const auto& id : live) {
+                const int index = indices.index(basename, id);
+                if (index < 0 || used.contains(index))
+                    return false;
+                used.insert(index);
+            }
+            return true;
+        };
+        indices.update({{basename, "stable-a"}, {basename, "portable-a"}, {basename, "stable-b"}});
+        QVERIFY(unique({"stable-a", "portable-a", "stable-b"}));
+        QCOMPARE(indices.index(basename, "stable-a"), 0);
+        QCOMPARE(indices.index(basename, "portable-a"), 1);
+        // Sessions appearing or leaving keep the surviving streams' indexes.
+        indices.update({{basename, "portable-b"}, {basename, "portable-a"}, {basename, "stable-b"}});
+        QVERIFY(unique({"portable-b", "portable-a", "stable-b"}));
+        QCOMPARE(indices.index(basename, "portable-a"), 1);
+        QCOMPARE(indices.index(basename, "stable-b"), 2);
+        QCOMPARE(indices.index(basename, "portable-b"), 0);
+        QCOMPARE(indices.index(basename, "stable-a"), -1);
+        indices.update({{basename, "stable-b"}});
+        QCOMPARE(indices.index(basename, "stable-b"), 2);
+        // Another basename is indexed independently.
+        indices.update({{basename, "stable-b"}, {"Player", "player"}});
+        QCOMPARE(indices.index("Player", "player"), 0);
     }
     void groupedModelTargetsOneInstallation()
     {

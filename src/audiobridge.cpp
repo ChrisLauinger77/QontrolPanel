@@ -1696,6 +1696,11 @@ QString AudioBridge::getDisplayIconForDevice(const QString& deviceName, bool isI
     return QString("qrc:/icons/devices/%1.png").arg(iconName);
 }
 
+bool AudioBridge::canMuteInBackground(const QString& executableId) const
+{
+    return ApplicationIdentity::isPath(executableId);
+}
+
 bool AudioBridge::isApplicationMutedInBackground(const QString& executableId, const QString& executableName) const
 {
     return m_windowFocusManager->isApplicationMutedInBackground(executableId, executableName);
@@ -1704,7 +1709,7 @@ bool AudioBridge::isApplicationMutedInBackground(const QString& executableId, co
 bool AudioBridge::setApplicationMutedInBackground(const QString& executableId, const QString& executableName,
                                                   bool muted)
 {
-    if (!ApplicationIdentity::isIdentity(executableId))
+    if (!canMuteInBackground(executableId))
         return false;
     if (isApplicationMutedInBackground(executableId, executableName) == muted)
         return true;
@@ -1714,6 +1719,16 @@ bool AudioBridge::setApplicationMutedInBackground(const QString& executableId, c
     // Rule removal restores owned mute changes only after the removal is durable.
     applyBackgroundMute(executableId, !muted || m_windowFocusManager->isFocused(executableId));
     return true;
+}
+
+QString AudioBridge::getExecutablePath(const QString& executableId) const
+{
+    for (int i = 0; i < m_applicationModel->rowCount(); ++i) {
+        const QModelIndex index = m_applicationModel->index(i, 0);
+        if (m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId)
+            return m_applicationModel->data(index, ApplicationModel::ExecutablePathRole).toString();
+    }
+    return {};
 }
 
 QString AudioBridge::executableNameForId(const QString& executableId) const

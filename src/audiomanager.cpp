@@ -1214,12 +1214,7 @@ void AudioWorker::enumerateApplications()
                 if (pathLength) {
                     pathMayBeTruncated = pathLength >= MAX_PATH - 1;
                     executablePath = QString::fromWCharArray(exePath, pathLength);
-                    QFileInfo fileInfo(executablePath);
-                    executableName = fileInfo.baseName();
-
-                    if (!executableName.isEmpty()) {
-                        executableName[0] = executableName[0].toUpper();
-                    }
+                    executableName = ApplicationIdentity::executableName(executablePath);
 
                     // Try to get better display name from version info
                     QString betterDisplayName = getApplicationDisplayName(executablePath);
@@ -1245,7 +1240,7 @@ void AudioWorker::enumerateApplications()
 
             // The identity needs the full path even when the process denies VM reads
             // (for example elevated applications) or the MAX_PATH buffer may have
-            // truncated it. Names and icons keep their previous sources.
+            // truncated it.
             QString identityPath = executablePath;
             if (identityPath.isEmpty() || pathMayBeTruncated) {
                 HANDLE limitedProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
@@ -1255,6 +1250,18 @@ void AudioWorker::enumerateApplications()
                     if (QueryFullProcessImageNameW(limitedProcess, 0, fullPath.data(), &fullPathLength))
                         identityPath = QString::fromWCharArray(fullPath.data(), fullPathLength);
                     CloseHandle(limitedProcess);
+                }
+            }
+            if (!identityPath.isEmpty() && identityPath != executablePath) {
+                // Legacy basename rules need the basename of the recovered path. A
+                // session-provided display name is kept because per-stream rules use it;
+                // a missing or path-derived one is replaced as in the normal branch.
+                const QString previousExecutableName = executableName;
+                executableName = ApplicationIdentity::executableName(identityPath);
+                if (finalAppName.trimmed().isEmpty()
+                    || (!previousExecutableName.isEmpty() && finalAppName == previousExecutableName)) {
+                    const QString betterDisplayName = getApplicationDisplayName(identityPath);
+                    finalAppName = betterDisplayName.isEmpty() ? executableName : betterDisplayName;
                 }
             }
             tempData.executablePath = identityPath;
@@ -1281,12 +1288,15 @@ void AudioWorker::enumerateApplications()
         tempSessions.append(tempData);
     }
 
-    // Group by application identity so installations sharing a basename stay independent.
+    // Stream indexes stay scoped to the executable basename, as before application
+    // identities existed. Per-stream renames and locks are keyed by display name and
+    // index, so installations sharing a basename must not reuse each other's indexes.
+    // AudioBridge groups the resulting sessions by application identity.
     QMap<QString, QList<TempSessionData*>> executableGroups;
 
     for (int i = 0; i < tempSessions.count(); ++i) {
         TempSessionData& tempData = tempSessions[i];
-        executableGroups[tempData.executableId].append(&tempData);
+        executableGroups[tempData.executableName].append(&tempData);
     }
 
     for (auto& group : executableGroups) {
@@ -1321,7 +1331,7 @@ void AudioWorker::enumerateApplications()
             app.iconPath = tempData->iconPath;
             app.volume = tempData->volume;
             app.isMuted = tempData->isMuted;
-            app.streamIndex = tempData->isSystemSounds ? 0 : m_streamIndices.index(app.executableId, app.id);
+            app.streamIndex = tempData->isSystemSounds ? 0 : m_streamIndices.index(app.executableName, app.id);
             app.isSystemSounds = tempData->isSystemSounds;
 
             // Cache the volume control

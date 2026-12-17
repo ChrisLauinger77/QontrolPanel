@@ -133,11 +133,15 @@ public:
     Q_INVOKABLE QString getCustomDeviceIcon(const QString& originalName) const;
     Q_INVOKABLE QString getDisplayIconForDevice(const QString& deviceName, bool isInput) const;
 
+    // Background mute needs an executable path to detect focus.
+    Q_INVOKABLE bool canMuteInBackground(const QString& executableId) const;
     Q_INVOKABLE bool isApplicationMutedInBackground(const QString& executableId, const QString& executableName) const;
     Q_INVOKABLE bool setApplicationMutedInBackground(const QString& executableId, const QString& executableName,
                                                      bool muted);
 
     Q_INVOKABLE int getExecutableVolume(const QString& executableId) const;
+    // Executable path as reported by Windows for a live application identity.
+    Q_INVOKABLE QString getExecutablePath(const QString& executableId) const;
 
 signals:
     void lastErrorChanged();
