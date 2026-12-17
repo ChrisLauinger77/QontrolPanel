@@ -6,10 +6,12 @@
 #include <optional>
 
 // Tracks background-mute requests per audio session. The audio worker performs the
-// native change: it mutes a session only when it is unmuted, restores only sessions
-// it muted, and reports every request's result in order, including failures. Mute
-// callbacks and snapshots can predate a request, so decisions use the newest
-// unanswered request or, failing that, the ownership last reported by the worker.
+// native change: it reads the current mute state, mutes unmuted sessions, restores
+// only sessions it muted, and reports every request's result in order, including
+// failures. Mute callbacks and snapshots can predate a request, so the newest
+// unanswered request decides. Without one, the ownership last reported by the
+// worker decides, together with the reported mute state where an unnecessary
+// request is harmless because the worker checks the native state again.
 class BackgroundMuteTracker
 {
 public:
@@ -25,14 +27,29 @@ public:
         bool latest = false; // The result answers the newest request for the session.
         bool ownershipChanged = false;
         bool owned = false;
-        int failures = 0; // Consecutive failed newest requests; 0 after a success.
+        int failures = 0; // Consecutive failed newest requests in this direction; 0 after a success.
     };
 
-    // Returns a request unless the newest request, or the reported ownership,
-    // already provides the wanted state.
-    std::optional<Request> want(const QString& sessionId, bool muted)
+    // Returns a request unless the wanted state is already requested or provided.
+    // reportedMuted comes from callbacks or snapshots and can be stale.
+    std::optional<Request> want(const QString& sessionId, bool muted, bool reportedMuted)
     {
-        if (projected(sessionId) == muted)
+        // Switching between muting and restoring starts a new attempt with a fresh retry budget.
+        const auto failure = m_failures.constFind(sessionId);
+        if (failure != m_failures.cend() && failure->muted != muted)
+            m_failures.erase(failure);
+        bool satisfied = false;
+        const auto pending = m_pending.constFind(sessionId);
+        if (pending != m_pending.cend())
+            satisfied = pending->muted == muted;
+        else if (!muted)
+            satisfied = !m_owned.contains(sessionId);
+        else
+            // An owned session can be unmuted manually, so mute it again when it is
+            // reported unmuted. Unowned sessions are always requested: a stale muted
+            // report must not hide a completed restore.
+            satisfied = m_owned.contains(sessionId) && reportedMuted;
+        if (satisfied)
             return std::nullopt;
         const Request request{sessionId, muted, ++m_lastId};
         m_pending.insert(sessionId, request);
@@ -52,16 +69,22 @@ public:
         const auto pending = m_pending.constFind(sessionId);
         if (pending == m_pending.cend() || pending->id != id)
             return result;
+        const bool muted = pending->muted;
         m_pending.erase(pending);
         result.latest = true;
-        if (succeeded)
+        if (succeeded) {
             m_failures.remove(sessionId);
-        else
-            result.failures = ++m_failures[sessionId];
+        } else {
+            auto& failure = m_failures[sessionId];
+            failure.count = failure.muted == muted ? failure.count + 1 : 1;
+            failure.muted = muted;
+            result.failures = failure.count;
+        }
         return result;
     }
 
-    // The muted state this tracker expects once every request is answered.
+    // The muted state this tracker expects once every request is answered, unless
+    // the session is changed manually.
     bool projected(const QString& sessionId) const
     {
         const auto pending = m_pending.constFind(sessionId);
@@ -95,5 +118,10 @@ private:
     quint64 m_lastId = 0;
     QSet<QString> m_owned;
     QHash<QString, Request> m_pending;
-    QHash<QString, int> m_failures;
+    struct Failure
+    {
+        bool muted = false;
+        int count = 0;
+    };
+    QHash<QString, Failure> m_failures;
 };

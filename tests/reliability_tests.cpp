@@ -2047,21 +2047,72 @@ private slots:
         QTRY_COMPARE(count(retried), 1); // Request 4: mute.
         finish(4, true, true);
         QCOMPARE(count(applied), 2);
-        // Stale snapshots and callbacks neither request nor restore anything.
-        manager->applicationsChanged({chrome});
+        // The session is unmuted manually while it stays in the background. The callback
+        // only updates the mixer; the next snapshot applies the rule again.
         manager->applicationMuteChanged(chrome.id, false);
-        manager->applicationsChanged({muted});
+        manager->applicationsChanged({chrome}); // Request 5: mute.
+        finish(5, false, true); // Failing proves request 5 is the newest one.
+        QCOMPARE(count(failed), 2);
+        QTRY_COMPARE(count(retried), 2); // Request 6: mute, since the mixer still shows it unmuted.
+        finish(6, true, true);
+        QCOMPARE(count(applied), 2); // Ownership did not change.
+        manager->applicationsChanged({muted}); // Muted and owned: nothing to request.
         // Removing the rule restores the session. A failed restore keeps ownership and is
         // retried; the failure only counts when it answers the newest request.
-        QVERIFY(m_audio->setApplicationMutedInBackground(chrome.executableId, "Chrome", false)); // Request 5.
-        finish(5, false, true);
-        QCOMPARE(count(failed), 2);
+        QVERIFY(m_audio->setApplicationMutedInBackground(chrome.executableId, "Chrome", false)); // Request 7.
+        finish(7, false, true);
+        QCOMPARE(count(failed), 3);
         QCOMPARE(count(restored), 1);
-        QTRY_COMPARE(count(retried), 2); // Request 6: unmute.
-        finish(6, true, false);
+        QTRY_COMPARE(count(retried), 3); // Request 8: unmute.
+        finish(8, true, false);
         QCOMPARE(count(restored), 2);
         QCOMPARE(count(applied), 2);
         QVERIFY(!loggedSessionId);
+    }
+    void backgroundMuteRetriesStartOverForNewAttempts()
+    {
+        QVERIFY(QDir().mkpath(m_shortcutDataDirectory));
+        const auto chrome = testSession("chrome", "Google Chrome", chromePath, 50);
+        QVERIFY(JsonStore::save(m_shortcutDataDirectory + "/backgroundmute.json",
+                                QJsonDocument(QJsonObject{{"backgroundMutedApps", QJsonArray{chrome.executableId}}})));
+        m_shortcuts.reset(KeyboardShortcutManager::instance());
+        m_audio.reset(AudioBridge::instance());
+        auto* logger = LogManager::instance();
+        const auto count = [&](const QString& message) {
+            int matches = 0;
+            for (const auto& entry : logger->snapshot())
+                matches += entry.toMap().value("message").toString().contains(message) ? 1 : 0;
+            return matches;
+        };
+        const QString firstAttempt = "Background mute request failed for a session; retrying (attempt 1 of 3)";
+        const QString retried = "Background mute retrying a failed request";
+        const QString exhausted = "Background mute request failed for a session; waiting";
+        auto* manager = AudioManager::instance();
+        // Request IDs start at 1 for each bridge.
+        const auto finish = [&](quint64 requestId, bool succeeded, bool owned) {
+            manager->applicationBackgroundMuteFinished(chrome.id, requestId, succeeded, owned);
+        };
+        logger->clearLogs();
+        manager->applicationsChanged({chrome}); // Request 1: mute.
+        finish(1, false, false);
+        for (int retry = 1; retry <= 3; ++retry) {
+            QTRY_COMPARE(count(retried), retry); // Requests 2 to 4: mute.
+            finish(quint64(retry + 1), false, false);
+        }
+        QCOMPARE(count(exhausted), 1);
+        QCOMPARE(count(firstAttempt), 1);
+        QTest::qWait(700);
+        QCOMPARE(count(retried), 3); // No timed retry after the budget is exhausted.
+        // Turning the rule off acts like regaining focus: nothing is owned, so nothing is
+        // restored. Turning it on again is a new mute attempt with a fresh retry budget.
+        QVERIFY(m_audio->setApplicationMutedInBackground(chrome.executableId, "Chrome", false));
+        QVERIFY(m_audio->setApplicationMutedInBackground(chrome.executableId, "Chrome", true)); // Request 5.
+        finish(5, false, false);
+        QCOMPARE(count(firstAttempt), 2);
+        QTRY_COMPARE(count(retried), 4); // Request 6: mute.
+        finish(6, true, true);
+        QCOMPARE(count("Background mute applied to a session"), 1);
+        QCOMPARE(count(exhausted), 1);
     }
     void legacyAppVolumeHotkeysYieldToInstallationHotkeys()
     {
@@ -2487,66 +2538,83 @@ private slots:
         const QString session = "session";
         // Focus is lost, regained and lost again before the worker answers. The newest
         // request decides; the result of the first mute cannot erase the pending unmute.
-        const auto firstMute = tracker.want(session, true);
+        const auto firstMute = tracker.want(session, true, false);
         QVERIFY(firstMute && firstMute->muted);
-        QVERIFY(!tracker.want(session, true)); // Already requested.
-        const auto unmute = tracker.want(session, false);
+        QVERIFY(!tracker.want(session, true, false)); // Already requested.
+        const auto unmute = tracker.want(session, false, false);
         QVERIFY(unmute && !unmute->muted);
         auto result = tracker.finish(session, firstMute->id, true, true);
         QVERIFY(!result.latest);
         QVERIFY(result.ownershipChanged);
         QVERIFY(!tracker.projected(session)); // The unmute is still pending.
-        const auto secondMute = tracker.want(session, true);
+        const auto secondMute = tracker.want(session, true, true); // A stale callback reports muted.
         QVERIFY(secondMute && secondMute->muted);
         result = tracker.finish(session, unmute->id, true, false);
         QVERIFY(!result.latest);
         QVERIFY(tracker.projected(session)); // The second mute is still pending.
-        QVERIFY(!tracker.want(session, true));
+        QVERIFY(!tracker.want(session, true, false));
         result = tracker.finish(session, secondMute->id, true, true);
         QVERIFY(result.latest);
         QVERIFY(result.owned);
         QVERIFY(tracker.projected(session));
-        QVERIFY(!tracker.want(session, true));
+        QVERIFY(!tracker.want(session, true, true));
+
+        // The session is unmuted manually while it stays in the background. Callbacks
+        // only change the reported state; the next check mutes it again and keeps ownership.
+        const auto reapply = tracker.want(session, true, false);
+        QVERIFY(reapply && reapply->muted);
+        result = tracker.finish(session, reapply->id, true, true);
+        QVERIFY(result.latest);
+        QVERIFY(!result.ownershipChanged);
+        QVERIFY(!tracker.want(session, true, true));
 
         // A failed restore keeps ownership and is requested again, never suppressed.
-        const auto restore = tracker.want(session, false);
+        const auto restore = tracker.want(session, false, true);
         QVERIFY(restore);
         result = tracker.finish(session, restore->id, false, true);
         QVERIFY(result.latest);
         QVERIFY(!result.ownershipChanged);
         QCOMPARE(result.failures, 1);
-        const auto retry = tracker.want(session, false);
+        const auto retry = tracker.want(session, false, true);
         QVERIFY(retry && retry->id > restore->id);
         result = tracker.finish(session, retry->id, false, true);
         QCOMPARE(result.failures, 2);
-        const auto lastRetry = tracker.want(session, false);
+        const auto lastRetry = tracker.want(session, false, true);
         QVERIFY(lastRetry);
         result = tracker.finish(session, lastRetry->id, true, false);
         QVERIFY(result.ownershipChanged);
         QCOMPARE(result.failures, 0);
-        QVERIFY(!tracker.want(session, false));
+        QVERIFY(!tracker.want(session, false, false));
 
-        // A failed mute leaves nothing owned and can be requested again.
-        const QString other = "other";
-        const auto mute = tracker.want(other, true);
-        QVERIFY(mute);
-        result = tracker.finish(other, mute->id, false, false);
-        QCOMPARE(result.failures, 1);
-        QVERIFY(!tracker.projected(other));
-        QVERIFY(tracker.want(other, true));
-
-        // A session the user already muted is not owned, so focus never unmutes it.
+        // Unowned sessions are always requested, because a stale muted report must not
+        // hide a completed restore. The worker leaves sessions muted by the user alone.
         BackgroundMuteTracker userMuted;
-        const auto request = userMuted.want(session, true);
+        const auto request = userMuted.want(session, true, true);
+        QVERIFY(request);
         result = userMuted.finish(session, request->id, true, false);
         QVERIFY(result.latest);
         QVERIFY(!result.ownershipChanged);
-        QVERIFY(!userMuted.want(session, false));
+        QVERIFY(!userMuted.want(session, false, true));
+
+        // Retries are exhausted, focus returns without anything to restore, and focus is
+        // lost again. The new mute attempt starts with a fresh retry budget.
+        BackgroundMuteTracker budget;
+        const QString other = "other";
+        for (int failures = 1; failures <= 4; ++failures) {
+            const auto mute = budget.want(other, true, false);
+            QVERIFY(mute);
+            QCOMPARE(budget.finish(other, mute->id, false, false).failures, failures);
+        }
+        QVERIFY(!budget.projected(other));
+        QVERIFY(!budget.want(other, false, false)); // Nothing to restore.
+        const auto freshMute = budget.want(other, true, false);
+        QVERIFY(freshMute);
+        QCOMPARE(budget.finish(other, freshMute->id, false, false).failures, 1);
 
         // Departed sessions are forgotten; results of cleared requests are never newest.
         BackgroundMuteTracker lifetime;
-        const auto beforeRetain = lifetime.want(session, true);
-        const auto beforeClear = lifetime.want(other, true);
+        const auto beforeRetain = lifetime.want(session, true, false);
+        const auto beforeClear = lifetime.want(other, true, false);
         lifetime.retain({other});
         QCOMPARE(lifetime.sessions(), QStringList{other});
         QVERIFY(!lifetime.finish(session, beforeRetain->id, true, false).latest);

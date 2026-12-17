@@ -1639,11 +1639,10 @@ void AudioWorker::setApplicationBackgroundMute(const QString& appId, bool mute, 
             succeeded = true;
         }
     } else if (control) {
+        // Check the native state even for owned sessions, which can be unmuted manually.
         BOOL muted = FALSE;
-        if (owned) {
-            succeeded = true;
-        } else if (SUCCEEDED(control->GetMute(&muted))) {
-            // A session that is already muted stays under the user's control.
+        if (SUCCEEDED(control->GetMute(&muted))) {
+            // A session muted by someone else stays under the user's control.
             if (muted)
                 succeeded = true;
             else if (SUCCEEDED(control->SetMute(TRUE, nullptr))) {

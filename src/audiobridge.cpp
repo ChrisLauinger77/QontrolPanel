@@ -114,7 +114,7 @@ AudioBridge::~AudioBridge() {
     flushRememberedApplicationVolumes();
     m_instance = nullptr;
     for (const QString& appId : m_backgroundMutes.sessions())
-        syncBackgroundMute(appId, false);
+        syncBackgroundMute(appId, false, true);
     bool activateChatMix = UserSettings::instance()->activateChatmix();
     bool chatMixEnabled = UserSettings::instance()->chatMixEnabled();
 
@@ -857,7 +857,7 @@ void AudioBridge::onApplicationsChanged(const QList<AudioApplication>& applicati
     for (const auto& app : applications)
     {
         const bool rule = m_windowFocusManager->isApplicationMutedInBackground(app.executableId, app.executableName);
-        syncBackgroundMute(app.id, rule && !m_windowFocusManager->isFocused(app.executableId));
+        syncBackgroundMute(app.id, rule && !m_windowFocusManager->isFocused(app.executableId), app.isMuted);
     }
     applyRememberedApplicationVolumes(applications, previousSessionIds);
     QTimer::singleShot(0, this, &AudioBridge::applyChatMixIfEnabled);
@@ -978,7 +978,7 @@ void AudioBridge::cleanup()
         queueVolumeRestoration();
     m_chatMixApplied = false;
     for (const QString& appId : m_backgroundMutes.sessions())
-        syncBackgroundMute(appId, false);
+        syncBackgroundMute(appId, false, true);
     m_backgroundMutes.clear();
     auto* manager = AudioManager::instance();
     manager->cleanup();
@@ -1733,9 +1733,9 @@ QString AudioBridge::getExecutablePath(const QString& executableId) const
     return {};
 }
 
-void AudioBridge::syncBackgroundMute(const QString& appId, bool muted)
+void AudioBridge::syncBackgroundMute(const QString& appId, bool muted, bool reportedMuted)
 {
-    if (const auto request = m_backgroundMutes.want(appId, muted))
+    if (const auto request = m_backgroundMutes.want(appId, muted, reportedMuted))
         AudioManager::instance()->setApplicationBackgroundMuteAsync(request->sessionId, request->muted, request->id);
 }
 
@@ -1749,7 +1749,8 @@ void AudioBridge::reconcileBackgroundMute(const QString& appId)
         const QString executableName =
             m_applicationModel->data(index, ApplicationModel::ExecutableNameRole).toString();
         const bool rule = m_windowFocusManager->isApplicationMutedInBackground(executableId, executableName);
-        syncBackgroundMute(appId, rule && !m_windowFocusManager->isFocused(executableId));
+        syncBackgroundMute(appId, rule && !m_windowFocusManager->isFocused(executableId),
+                           m_applicationModel->data(index, ApplicationModel::IsMutedRole).toBool());
         return;
     }
 }
@@ -1806,7 +1807,8 @@ void AudioBridge::applyBackgroundMute(const QString& executableId, bool hasFocus
         if (!executableId.isEmpty()
             && m_applicationModel->data(index, ApplicationModel::ExecutableIdRole).toString() == executableId) {
             // The worker mutes only unmuted sessions and restores only those it muted.
-            syncBackgroundMute(m_applicationModel->data(index, ApplicationModel::IdRole).toString(), !hasFocus);
+            syncBackgroundMute(m_applicationModel->data(index, ApplicationModel::IdRole).toString(), !hasFocus,
+                               m_applicationModel->data(index, ApplicationModel::IsMutedRole).toBool());
         }
     }
 }
