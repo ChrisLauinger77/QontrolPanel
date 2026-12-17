@@ -159,10 +159,10 @@ void WindowFocusManager::loadSettings()
     m_backgroundMutedApps.clear();
     for (const QJsonValue& value : mutedAppsArray) {
         const QString entry = value.toString().trimmed();
-        if (entry.startsWith('!'))
-            m_backgroundMutedApps.insert("!" + ApplicationIdentity::storedKey(entry.mid(1)));
-        else
-            m_backgroundMutedApps.insert(ApplicationIdentity::storedKey(entry));
+        const bool exception = entry.startsWith('!');
+        const QString key = ApplicationIdentity::storedKey(exception ? entry.mid(1) : entry);
+        m_backgroundMutedApps.remove(exception ? key : "!" + key);
+        m_backgroundMutedApps.insert(exception ? "!" + key : key);
     }
 }
 

@@ -1,5 +1,8 @@
 #pragma once
+#include <QRegularExpression>
 #include <QString>
+#include <QVariantMap>
+#include <QVersionNumber>
 
 // Stable application identities for the application mixer and its policy files.
 //
@@ -17,9 +20,8 @@ namespace ApplicationIdentity
         return QStringLiteral("system:sounds");
     }
 
-    // Normalizes a Win32 executable path: separators, extended-length prefixes,
-    // repeated separators, trailing separators, and case.
-    inline QString normalizePath(const QString& executablePath)
+    // Keep versions for comparing paths of concurrently running installations.
+    inline QString normalizedSpelling(const QString& executablePath)
     {
         QString path = executablePath.trimmed();
         path.replace(QLatin1Char('\\'), QLatin1Char('/'));
@@ -41,6 +43,48 @@ namespace ApplicationIdentity
         if (unc && !result.isEmpty())
             result.prepend(QLatin1Char('/'));
         return result.toCaseFolded();
+    }
+
+    // The resulting key can contain a literal * and must never be used for file I/O.
+    inline QString normalizePath(const QString& executablePath)
+    {
+        QString result = normalizedSpelling(executablePath);
+        // A wildcard can only come from an already folded identity.
+        if (result.contains(QLatin1Char('*')))
+            return result;
+
+        // Match whole segments, leaving the following separator for adjacent matches.
+        if (result.contains(QLatin1String("app-"))) {
+            static const QRegularExpression squirrel(QStringLiteral(
+                R"((^|/)app-[0-9]+(?:\.[0-9]+)+(?:-[a-z0-9-]+(?:\.[a-z0-9-]+)*)?(?=/|$))"));
+            result.replace(squirrel, QStringLiteral("\\1app-*"));
+        }
+        if (result.contains(QLatin1String("windowsapps/"))) {
+            // Keep the MSIX name, architecture, optional resource ID and publisher.
+            static const QRegularExpression msix(QStringLiteral(
+                R"(((?:^|/)windowsapps/[a-z0-9.-]+_)[0-9]+(?:\.[0-9]+){3})"
+                R"((_[a-z0-9]+_[a-z0-9.~-]*_[a-z0-9]+)(?=/|$))"));
+            result.replace(msix, QStringLiteral("\\1*\\2"));
+        }
+        return result;
+    }
+
+    // Versions start at the first wildcard in the common identity. Compare
+    // numbers rather than path text so 1.10 sorts after 1.9, even across prefixes.
+    inline bool newerVersion(const QString& identity, const QString& candidate, const QString& current)
+    {
+        const auto offset = identity.indexOf(QLatin1Char('*'));
+        if (offset < 0 || candidate == current)
+            return false;
+        const QString left = normalizedSpelling(candidate).mid(offset);
+        const QString right = normalizedSpelling(current).mid(offset);
+        qsizetype leftEnd = 0, rightEnd = 0;
+        const int order = QVersionNumber::compare(QVersionNumber::fromString(left, &leftEnd),
+                                                  QVersionNumber::fromString(right, &rightEnd));
+        if (order != 0)
+            return order > 0;
+        // A release supersedes its prerelease.
+        return right.mid(rightEnd).startsWith('-') && !left.mid(leftEnd).startsWith('-');
     }
 
     // Executable basename as used by legacy rules: the file name up to its first dot,
@@ -93,6 +137,12 @@ namespace ApplicationIdentity
             return trimmed.toCaseFolded();
         const bool path = trimmed.contains(QLatin1Char('\\')) || trimmed.contains(QLatin1Char('/'));
         return path ? normalizePath(trimmed) : trimmed.toCaseFolded();
+    }
+
+    inline QString displayPath(const QString& stored, const QVariantMap& livePaths)
+    {
+        const QString key = storedKey(stored);
+        return isPath(key) ? livePaths.value(key, stored.trimmed()).toString() : QString{};
     }
 
     // Path-specific rules take precedence over legacy basename rules. Returns the

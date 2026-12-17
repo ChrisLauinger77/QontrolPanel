@@ -30,6 +30,7 @@ class AudioBridge : public QObject
     Q_PROPERTY(bool isReady READ isReady NOTIFY isReadyChanged)
     Q_PROPERTY(ApplicationModel* applications READ applications CONSTANT)
     Q_PROPERTY(GroupedApplicationModel* groupedApplications READ groupedApplications CONSTANT)
+    Q_PROPERTY(QVariantMap executablePaths READ executablePaths NOTIFY executablePathsChanged)
     Q_PROPERTY(FilteredDeviceModel* outputDevices READ outputDevices CONSTANT)
     Q_PROPERTY(FilteredDeviceModel* inputDevices READ inputDevices CONSTANT)
     Q_PROPERTY(QVariantList commAppsList READ commAppsList NOTIFY commAppsListChanged)
@@ -141,10 +142,11 @@ public:
                                                      bool muted);
 
     Q_INVOKABLE int getExecutableVolume(const QString& executableId) const;
-    // Executable path as reported by Windows for a live application identity.
-    Q_INVOKABLE QString getExecutablePath(const QString& executableId) const;
+    // Live paths can change even when the group identities and indexes stay the same.
+    QVariantMap executablePaths() const { return m_executablePaths; }
 
 signals:
+    void executablePathsChanged();
     void lastErrorChanged();
     void saveFailed(const QString& message);
     void outputVolumeChanged();
@@ -203,6 +205,7 @@ private:
     bool m_isReady;
     ApplicationModel* m_applicationModel;
     GroupedApplicationModel* m_groupedApplicationModel;
+    QVariantMap m_executablePaths;
     FilteredDeviceModel* m_outputDeviceModel;
     FilteredDeviceModel* m_inputDeviceModel;
 
@@ -266,11 +269,10 @@ private:
     };
 
     QList<AppLock> m_appLocks;
-    QList<ExecutableRename> m_executableRenames;
-    const ExecutableRename* findExecutableRename(const QString& executableId, const QString& executableName) const;
+    QMap<QString, ExecutableRename> m_executableRenames;
 
     void loadExecutableRenamesFromFile();
-    bool saveExecutableRenamesToFile(const QList<ExecutableRename>& entries);
+    bool saveExecutableRenamesToFile(const QMap<QString, ExecutableRename>& entries);
     QString getExecutableRenamesFilePath() const;
 
     QList<AppRename> m_appRenames;

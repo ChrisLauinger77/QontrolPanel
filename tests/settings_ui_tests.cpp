@@ -18,6 +18,7 @@
 #include <memory>
 #include <windows.h>
 #include "usersettings.h"
+#include "applicationidentity.h"
 
 namespace {
 constexpr auto Module = "ChrisLauinger77.QontrolPanel";
@@ -101,6 +102,29 @@ bool edit(QObject* control, const char* property, const QVariant& value, const Q
     return QMetaObject::invokeMethod(control, signal.constData());
 }
 }
+
+// Exercise the production path lookup without registering native shortcuts.
+class ShortcutFixture : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString lastError MEMBER lastError CONSTANT)
+    Q_PROPERTY(bool globalShortcutsSuspended MEMBER suspended)
+    Q_PROPERTY(QVariantList appVolumeHotkeys MEMBER hotkeys NOTIFY hotkeysChanged)
+
+public:
+    Q_INVOKABLE QString appVolumeHotkeyPath(const QString& key, const QVariantMap& livePaths = {}) const
+    {
+        return ApplicationIdentity::displayPath(key, livePaths);
+    }
+
+signals:
+    void hotkeysChanged();
+
+private:
+    QString lastError;
+    bool suspended = false;
+    QVariantList hotkeys;
+};
 
 class SettingsUiTests : public QObject
 {
@@ -199,7 +223,9 @@ private slots:
         qmlRegisterSingletonType<UserSettings>(Module, 1, 0, "UserSettings", UserSettings::create);
         for (const auto* name : {"Card", "CustomScrollView", "CustomComboBox", "LabeledSwitch", "NFSlider"})
             qmlRegisterType(sourceUrl("qml/Common/" + QString::fromLatin1(name) + ".qml"), Module, 1, 0, name);
-        for (const auto* name : {"Constants", "Utils", "StartupShortcutBridge", "Updater", "KeyboardShortcutManager"})
+        qmlRegisterSingletonType<ShortcutFixture>(Module, 1, 0, "KeyboardShortcutManager",
+            [](QQmlEngine*, QJSEngine*) -> QObject* { return new ShortcutFixture; });
+        for (const auto* name : {"Constants", "Utils", "StartupShortcutBridge", "Updater"})
             qmlRegisterSingletonType(sourceUrl("tests/qml/SettingsUiStubs.qml"), Module, 1, 0, name);
         qmlRegisterSingletonType(sourceUrl("qml/Singletons/Context.qml"), Module, 1, 0, "Context");
         qmlRegisterSingletonType(sourceUrl("qml/Singletons/HeadsetBattery.qml"), Module, 1, 0, "HeadsetBattery");
@@ -693,11 +719,12 @@ private slots:
         auto* shortcuts = m_engine->singletonInstance<QObject*>(Module, "KeyboardShortcutManager");
         QVERIFY(shortcuts);
         // An installation hotkey saved with Windows separators and a display name.
-        QVERIFY(shortcuts->setProperty("appVolumeHotkeys", QVariantList{QVariantMap{
+        QVariantMap hotkey{
             {"executableName", "C:\\Apps\\Player.exe"}, {"displayName", "Player"},
             {"volumeUpKey", int(Qt::Key_Up)}, {"volumeUpModifiers", int(Qt::ControlModifier)},
             {"volumeDownKey", int(Qt::Key_Down)}, {"volumeDownModifiers", int(Qt::ControlModifier)},
-            {"volumeStepSize", 0}}}));
+            {"volumeStepSize", 0}};
+        QVERIFY(shortcuts->setProperty("appVolumeHotkeys", QVariantList{hotkey}));
         // Re-find the card on each check; replacing the list recreates delegates.
         const auto cardShows = [&](const QString& description, bool expected) {
             auto* card = findVisualItem(qobject_cast<QQuickItem*>(m_pane.get()), "appVolumeHotkeyCard");
@@ -705,6 +732,27 @@ private slots:
                 && card->property("description").toString().endsWith(description) == expected;
         };
         QTRY_VERIFY(cardShows("\nC:\\Apps\\Player.exe", true));
+        // A saved identity follows the live path even when only the version changes.
+        const QString key = "c:/apps/app-*/player.exe";
+        const QString saved = R"(\\?\C:\Apps\app-0.9\Player.exe)";
+        hotkey["executableName"] = saved;
+        QVERIFY(shortcuts->setProperty("appVolumeHotkeys", QVariantList{hotkey}));
+        QTRY_VERIFY(cardShows("\n" + saved, true));
+        for (const QString& version : {QString("1.0"), QString("1.1")}) {
+            const QString path = "C:\\Apps\\app-" + version + "\\Player.exe";
+            QVERIFY(audio()->setProperty("groupedApplications", QVariantList{QVariantMap{
+                {"displayName", "Player"}, {"executableId", key}, {"executablePath", path}}}));
+            QTRY_VERIFY(cardShows("\n" + path, true));
+        }
+        QVERIFY(audio()->setProperty("groupedApplications", QVariantList{}));
+        QTRY_VERIFY(cardShows("\n" + saved, true));
+        hotkey["executableName"] = "D:/WindowsApps/Player_1.2.3.4_x64__publisher/Player.exe";
+        QVERIFY(shortcuts->setProperty("appVolumeHotkeys", QVariantList{hotkey}));
+        const QString msixPath = R"(D:\WindowsApps\Player_2.0.0.0_x64__publisher\Player.exe)";
+        QVERIFY(audio()->setProperty("groupedApplications", QVariantList{QVariantMap{
+            {"displayName", "Player"}, {"executableId", "d:/windowsapps/player_*_x64__publisher/player.exe"},
+            {"executablePath", msixPath}}}));
+        QTRY_VERIFY(cardShows("\n" + msixPath, true));
         // Legacy basename hotkeys have no path.
         QVERIFY(shortcuts->setProperty("appVolumeHotkeys", QVariantList{QVariantMap{
             {"executableName", "Player"}, {"volumeUpKey", int(Qt::Key_Up)}, {"volumeUpModifiers", 0},
