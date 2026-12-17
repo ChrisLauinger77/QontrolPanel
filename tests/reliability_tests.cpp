@@ -1980,12 +1980,9 @@ private slots:
         const auto volume = [&](const AudioApplication& app) {
             return groupIndex(groups, app.executableId).data(GroupedApplicationModel::AverageVolumeRole).toInt();
         };
+        // The QML list mirrors the persisted entries, including the optional display name.
         const QJsonArray listed = m_shortcuts->appVolumeHotkeysJson();
-        QCOMPARE(listed.size(), 2);
-        QCOMPARE(listed[0].toObject().value("displayName").toString(), QString("Chrome"));
-        QCOMPARE(listed[0].toObject().value("executablePath").toString(), QString());
-        QCOMPARE(listed[1].toObject().value("displayName").toString(), QString("Chromium"));
-        QCOMPARE(listed[1].toObject().value("executablePath").toString(), chromium.executableId);
+        QCOMPARE(listed, (QJsonArray{hotkey("Chrome", {}), hotkey(chromium.executableId, "Chromium")}));
         QVERIFY(m_shortcuts->hasAppVolumeHotkey(chromium.executableId));
         QVERIFY(!m_shortcuts->hasAppVolumeHotkey(chrome.executableId));
 

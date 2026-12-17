@@ -54,6 +54,11 @@ ColumnLayout {
                         required property var modelData
                         required property int index
                         width: parent.width
+                        // executableName is an application identity or a legacy basename.
+                        readonly property string executablePath: {
+                            const key = hotkeyCard.modelData.executableName || ""
+                            return key.indexOf("/") >= 0 && !key.startsWith("session:") ? key : ""
+                        }
                         title: hotkeyCard.modelData.displayName || hotkeyCard.modelData.executableName
                         // Installation-specific hotkeys show their executable path.
                         description: qsTr("Up %1  Down %2%3")
@@ -62,7 +67,7 @@ ColumnLayout {
                                      .arg(hotkeyCard.modelData.volumeStepSize > 0
                                           ? "  " + qsTr("(Step: %1)").arg(hotkeyCard.modelData.volumeStepSize)
                                           : "")
-                                     + (hotkeyCard.modelData.executablePath ? "\n" + hotkeyCard.modelData.executablePath : "")
+                                     + (hotkeyCard.executablePath ? "\n" + hotkeyCard.executablePath : "")
 
                         additionalControl: Button {
                             text: qsTr("Remove")

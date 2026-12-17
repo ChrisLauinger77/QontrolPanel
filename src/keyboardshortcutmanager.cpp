@@ -1,6 +1,5 @@
 #include "jsonstore.h"
 #include "logmanager.h"
-#include "applicationidentity.h"
 #include "keyboardshortcutmanager.h"
 #include "usersettings.h"
 #include <QCoreApplication>
@@ -511,8 +510,8 @@ QJsonArray KeyboardShortcutManager::appVolumeHotkeysJson() const
     for (const auto &hotkey : m_appVolumeHotkeys) {
         QJsonObject obj;
         obj["executableName"] = hotkey.executableName;
-        obj["displayName"] = hotkey.displayName.isEmpty() ? hotkey.executableName : hotkey.displayName;
-        obj["executablePath"] = ApplicationIdentity::isPath(hotkey.executableName) ? hotkey.executableName : QString();
+        if (!hotkey.displayName.isEmpty())
+            obj["displayName"] = hotkey.displayName;
         obj["volumeUpKey"] = hotkey.volumeUpKey;
         obj["volumeUpModifiers"] = hotkey.volumeUpModifiers;
         obj["volumeDownKey"] = hotkey.volumeDownKey;
