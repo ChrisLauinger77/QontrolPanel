@@ -206,6 +206,9 @@ private:
     void updateCapabilities();
     void updateSidetoneFromDevice();
     int savedSidetone() const;
+    bool sidetoneEditTargetsActiveDevice() const;
+    quint64 sidetoneRevision() const;
+    void finishSidetoneEdit();
     void rememberSidetone(int value, const QString& switchKey);
     void updateHeadsetVolumeFromDevice();
     void applyPendingSettings();
@@ -262,10 +265,13 @@ private:
     int m_sidetoneLevel = -1;
     headsetcontrol::SidetoneMode m_sidetoneMode = headsetcontrol::SidetoneMode::Unknown;
     quint64 m_sidetoneGeneration = 0;
-    bool m_sidetoneWriteRequested = false;
-    std::optional<SidetoneTarget> m_disconnectedSidetoneTarget;
-    int m_activeSidetone = -1;
-    quint64 m_sidetoneRequestRevision = 0;
+    struct SidetoneEdit {
+        SidetoneTarget target;
+        int level;
+        quint64 revision;
+    };
+    std::optional<SidetoneEdit> m_pendingSidetone;
+    quint64 m_lastSidetoneRevision = 0;
     int m_headsetVolumeLevel = -1;
     bool m_headsetVolumeWriteRequested = false;
     quint64 m_headsetVolumeRequestRevision = 0;

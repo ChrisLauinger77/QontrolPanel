@@ -1769,11 +1769,12 @@ private slots:
         key = "1234:0002:B";
         connected = true;
         monitor.requestRefresh();
-        QCOMPARE(writes.size(), 1); // A different readable device adopts its own level.
+        QCOMPARE(writes.size(), 1); // A different readable device shows its own level.
         QCOMPARE(monitor.snapshot().sidetoneLevel, 85);
         key = slider.deviceKey;
         monitor.requestRefresh();
-        QCOMPARE(writes.size(), 1); // The intervening device cancelled the explicit edit.
+        QCOMPARE(writes.size(), 2); // Only the original target can complete the edit.
+        QCOMPARE(writes.last().at(1).toInt(), 30);
 
         connected = false;
         monitor.requestRefresh();
@@ -1781,7 +1782,7 @@ private slots:
         mode = Mode::OnOff;
         connected = true;
         monitor.requestRefresh();
-        QCOMPARE(writes.size(), 1); // Same key but a different mode.
+        QCOMPARE(writes.size(), 2); // Same key but a different mode.
         const auto binary = monitor.snapshot().sidetoneTarget();
         connected = false;
         monitor.requestRefresh();
@@ -1792,9 +1793,70 @@ private slots:
         connected = true;
         monitor.requestRefresh();
         QCOMPARE(adopted.size(), beforeSwitchReconnect);
-        QCOMPARE(writes.size(), 2);
+        QCOMPARE(writes.size(), 3);
         QCOMPARE(writes.last().at(1).toInt(), 0);
         QCOMPARE(monitor.snapshot().sidetoneLevel, 0);
+    }
+
+    void failedSidetoneEditSurvivesDisconnect_data()
+    {
+        QTest::addColumn<bool>("binary");
+        QTest::newRow("level") << false;
+        QTest::newRow("switch") << true;
+    }
+
+    void failedSidetoneEditSurvivesDisconnect()
+    {
+        QFETCH(bool, binary);
+        using Mode = headsetcontrol::SidetoneMode;
+        const bool wasEnabled = headsetcontrol::isTestDeviceEnabled();
+        const int previousProfile = headsetcontrol::getTestProfile();
+        bool connected = true;
+        HeadsetControlMonitor monitor(nullptr, [&] {
+            auto devices = connected ? headsetcontrol::discover() : std::vector<headsetcontrol::Headset>{};
+            std::erase_if(devices, [](const auto& headset) {
+                return headset.vendorId() != 0xF00B || headset.productId() != 0xA00C;
+            });
+            return devices;
+        }, [](const auto& headset) { return headset.getEqualizerInfo(); },
+           [binary](const auto&) { return binary ? Mode::OnOff : Mode::Levels; });
+        const auto cleanup = qScopeGuard([&] {
+            monitor.stopMonitoring();
+            headsetcontrol::enableTestDevice(wasEnabled);
+            headsetcontrol::setTestProfile(previousProfile);
+        });
+        monitor.setTestProfile(3);
+        monitor.setTestModeEnabled(true);
+        monitor.startMonitoring();
+        QCOMPARE(monitor.snapshot().sidetoneLevel, 85);
+        QSignalSpy writes(&monitor, &HeadsetControlMonitor::settingApplied);
+        QSignalSpy adopted(&monitor, &HeadsetControlMonitor::sidetoneAdopted);
+        QSignalSpy errors(&monitor, &HeadsetControlMonitor::operationErrorChanged);
+
+        const int desired = binary ? 0 : 90;
+        headsetcontrol::setTestProfile(1); // Fail the write on the still-present handle.
+        monitor.setSidetone(desired, 7, monitor.snapshot().sidetoneTarget());
+        QVERIFY(errors.last().at(0).toString().contains("Test error condition"));
+        QCOMPARE(writes.size(), 0);
+        connected = false;
+        monitor.requestRefresh();
+        QVERIFY(!monitor.snapshot().anyDeviceFound);
+
+        connected = true;
+        monitor.requestRefresh(); // Profile 3 still reports the old 85.
+        QCOMPARE(adopted.size(), 0);
+        QCOMPARE(writes.size(), 1);
+        QCOMPARE(writes.first().at(0).toString(), QString("sidetone"));
+        QCOMPARE(writes.first().at(1).toInt(), desired);
+        QCOMPARE(monitor.snapshot().sidetoneLevel, desired);
+        QCOMPARE(monitor.snapshot().sidetoneRequestRevision, quint64(7));
+        QVERIFY(errors.last().at(0).toString().isEmpty());
+
+        monitor.requestRefresh(); // A successful write releases the preference for adoption.
+        QCOMPARE(writes.size(), 1);
+        QCOMPARE(adopted.size(), 1);
+        QCOMPARE(adopted.first().at(0).toInt(), binary ? 128 : 85);
+        QCOMPARE(adopted.first().at(1).toULongLong(), quint64(7));
     }
 
     void sidetoneMonitoringRestartDiscardsDeferredEdit_data()

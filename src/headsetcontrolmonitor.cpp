@@ -65,7 +65,7 @@ void HeadsetControlMonitor::stopMonitoring()
 
     m_isMonitoring = false;
     m_fetchTimer->stop();
-    m_disconnectedSidetoneTarget.reset();
+    finishSidetoneEdit();
 
     clearDeviceState();
     emit operationErrorChanged({});
@@ -118,36 +118,51 @@ void HeadsetControlMonitor::setHeadsetVolume(int value, quint64 requestRevision)
     emit snapshotReady(snapshot());
 }
 
+bool HeadsetControlMonitor::sidetoneEditTargetsActiveDevice() const
+{
+    return m_pendingSidetone && m_hasSidetoneCapability
+        && m_pendingSidetone->target.deviceKey == m_activeHeadsetSettingsKey
+        && m_pendingSidetone->target.mode == m_sidetoneMode;
+}
+
+quint64 HeadsetControlMonitor::sidetoneRevision() const
+{
+    return m_pendingSidetone ? m_pendingSidetone->revision : m_lastSidetoneRevision;
+}
+
+void HeadsetControlMonitor::finishSidetoneEdit()
+{
+    m_lastSidetoneRevision = sidetoneRevision();
+    m_pendingSidetone.reset();
+}
+
 void HeadsetControlMonitor::setSidetone(int value, quint64 requestRevision, const SidetoneTarget& target)
 {
-    m_sidetoneRequestRevision = requestRevision;
     const QString switchKey = target.switchKey();
     const int level = switchKey.isEmpty() ? qBound(0, value, 128) : (value > 0 ? 128 : 0);
-    // A reconnect replaces the handle, but a queued edit still belongs to the
-    // same device and mode. Never treat another headset as the explicit target.
-    const bool current = m_hasSidetoneCapability && target.deviceKey == m_activeHeadsetSettingsKey
-        && target.mode == m_sidetoneMode;
     if (!target.deviceKey.isEmpty())
         rememberSidetone(level, switchKey);
-
-    // A different write-only slider can have restored an older shared level.
-    const auto* headset = activeHeadset();
-    const bool restore = !current && !target.deviceKey.isEmpty() && m_hasSidetoneCapability && switchKey.isEmpty()
-        && m_sidetoneMode != headsetcontrol::SidetoneMode::OnOff
-        && headset && !headset->supports(CAP_SIDETONE_STATUS);
-    if (!headset && !target.deviceKey.isEmpty()) {
-        // An edit delivered after stop only updates the saved preference.
-        if (m_isMonitoring)
-            m_disconnectedSidetoneTarget = target;
-    } else if (current || (restore && m_activeSidetone != savedSidetone())) {
-        m_settingAttempts.remove("sidetone");
-        m_activeSidetone = savedSidetone();
-        m_sidetoneWriteRequested = current && m_appliedSettings.value("sidetone", -1).toInt() != level;
-        applyPendingSettings();
-    } else if (!current && !restore) {
-        emit operationErrorChanged(tr("Sidetone was saved but could not be applied because the headset or its mode changed."));
+    if (!m_isMonitoring || target.deviceKey.isEmpty()) {
+        // A command delivered after stop only updates the saved preference.
+        m_lastSidetoneRevision = requestRevision;
+        emit snapshotReady(snapshot());
+        return;
     }
-    // Acknowledge completion even for failed/skipped writes so optimistic UI can settle.
+
+    m_pendingSidetone = SidetoneEdit{target, level, requestRevision};
+    if (const auto* headset = activeHeadset()) {
+        // A different write-only slider can have restored an older shared level.
+        const bool restore = m_hasSidetoneCapability && switchKey.isEmpty()
+            && m_sidetoneMode != headsetcontrol::SidetoneMode::OnOff
+            && !headset->supports(CAP_SIDETONE_STATUS);
+        if (sidetoneEditTargetsActiveDevice() || restore) {
+            m_settingAttempts.remove("sidetone");
+            applyPendingSettings();
+        } else {
+            emit operationErrorChanged(tr("Sidetone was saved but could not be applied because the headset or its mode changed."));
+        }
+    }
+    // Settle optimistic UI independently of the worker's outstanding hardware edit.
     emit snapshotReady(snapshot());
 }
 
@@ -580,9 +595,7 @@ void HeadsetControlMonitor::updateCapabilities()
     const bool sidetoneChanged = newActiveHeadsetSettingsKey != m_activeHeadsetSettingsKey ||
         newSidetoneCapability != m_hasSidetoneCapability || newSidetoneMode != m_sidetoneMode;
     if (sidetoneChanged) {
-        m_activeSidetone = -1;
         ++m_sidetoneGeneration;
-        m_sidetoneWriteRequested = false;
         m_appliedSettings.remove("sidetone");
         m_settingAttempts.remove("sidetone");
     }
@@ -671,8 +684,6 @@ void HeadsetControlMonitor::updateCapabilities()
         m_appliedSettings.clear();
         m_settingAttempts.clear();
     }
-    if (sidetoneChanged && m_hasSidetoneCapability)
-        m_activeSidetone = savedSidetone();
 }
 
 void HeadsetControlMonitor::updateEqualizerInfo()
@@ -730,31 +741,22 @@ void HeadsetControlMonitor::updateSidetoneFromDevice()
     }
     const bool binary = m_sidetoneMode == headsetcontrol::SidetoneMode::OnOff;
     const int baseline = binary && observed > 0 ? 128 : observed;
-    if (headset && m_disconnectedSidetoneTarget) {
-        const auto& target = *m_disconnectedSidetoneTarget;
-        const bool resume = m_hasSidetoneCapability && target.deviceKey == m_activeHeadsetSettingsKey
-            && target.mode == m_sidetoneMode;
-        m_disconnectedSidetoneTarget.reset();
-        if (resume) {
-            // This reading precedes the deferred write. Use it for deduplication
-            // and retries without adopting it over the user's saved choice.
-            if (baseline >= 0)
-                m_appliedSettings["sidetone"] = baseline;
-            m_sidetoneWriteRequested = m_activeSidetone != baseline;
-            return;
-        }
+    if (!headset || !m_hasSidetoneCapability || baseline < 0)
+        return;
+
+    const QString switchKey = binary ? m_activeHeadsetSettingsKey : QString{};
+    if (m_pendingSidetone && m_pendingSidetone->target.switchKey() == switchKey) {
+        // Readings still update the display and deduplicate writes. They cannot
+        // replace an outstanding choice, even on another shared slider.
+        m_appliedSettings["sidetone"] = baseline;
+        return;
     }
-    if (headset && m_hasSidetoneCapability && HeadsetLevelPolicy::decide(headset->supports(CAP_SIDETONE_STATUS), baseline,
-            m_appliedSettings.value("sidetone", -1).toInt(), m_activeSidetone, m_sidetoneWriteRequested) == HeadsetLevelPolicy::Action::Adopt)
-    {
-        // A read establishes the baseline too; its settings echo must never become a write.
-        const QString switchKey = binary ? m_activeHeadsetSettingsKey : QString{};
+
+    if (baseline != m_appliedSettings.value("sidetone", -1).toInt()) {
         rememberSidetone(baseline, switchKey);
-        m_activeSidetone = baseline;
         m_appliedSettings["sidetone"] = baseline;
         m_settingAttempts.remove("sidetone");
-        m_sidetoneWriteRequested = false;
-        emit sidetoneAdopted(baseline, m_sidetoneRequestRevision, switchKey);
+        emit sidetoneAdopted(baseline, sidetoneRevision(), switchKey);
     }
 }
 
@@ -781,7 +783,6 @@ void HeadsetControlMonitor::updateHeadsetVolumeFromDevice()
 
 void HeadsetControlMonitor::setDesiredSettings(const QVariantMap& settings)
 {
-    const int previousSidetone = savedSidetone();
     for (auto it = settings.cbegin(); it != settings.cend(); ++it)
     {
         if (it.key() == "lightColor")
@@ -804,9 +805,6 @@ void HeadsetControlMonitor::setDesiredSettings(const QVariantMap& settings)
         if (it.value().toInt() < 0 && it.key() != "sidetone")
             m_appliedSettings.remove(it.key());
     }
-    const int saved = savedSidetone();
-    if (m_hasSidetoneCapability && saved != previousSidetone)
-        m_activeSidetone = saved;
     applyPendingSettings();
 }
 
@@ -815,11 +813,13 @@ void HeadsetControlMonitor::applyPendingSettings()
     auto* headset = activeHeadset();
     if (!headset || !m_isMonitoring)
         return;
+    const bool targetedEdit = sidetoneEditTargetsActiveDevice();
+    const int sidetone = targetedEdit ? m_pendingSidetone->level : savedSidetone();
     QStringList errors;
     auto apply = [&](const QString& key, bool supported, auto writeValue) {
         if (!supported)
             return;
-        const QVariant desired = key == "sidetone" ? QVariant(m_activeSidetone) : m_desiredSettings.value(key);
+        const QVariant desired = key == "sidetone" ? QVariant(sidetone) : m_desiredSettings.value(key);
         if (!desired.isValid() || m_appliedSettings.value(key) == desired)
             return;
         if (m_settingAttempts.value(key) >= 3)
@@ -835,6 +835,8 @@ void HeadsetControlMonitor::applyPendingSettings()
             {
                 m_appliedSettings[key] = desired;
                 m_settingAttempts.remove(key);
+                if (key == "sidetone" && targetedEdit)
+                    finishSidetoneEdit();
                 emit settingApplied(key, desired);
                 if (key == "headsetVolume")
                 {
@@ -844,7 +846,6 @@ void HeadsetControlMonitor::applyPendingSettings()
                 }
                 if (key == "sidetone")
                 {
-                    m_sidetoneWriteRequested = false;
                     emit sidetoneLevelChanged();
                     emit snapshotReady(snapshot());
                 }
@@ -884,9 +885,10 @@ void HeadsetControlMonitor::applyPendingSettings()
                       ? result->volume : -1;
               return result;
           });
-    const bool applySidetone = HeadsetLevelPolicy::decide(headset->supports(CAP_SIDETONE_STATUS), -1,
-        m_appliedSettings.value("sidetone", -1).toInt(), m_activeSidetone,
-        m_sidetoneWriteRequested) == HeadsetLevelPolicy::Action::Apply;
+    // Only the original device can acknowledge an explicit edit. Ordinary
+    // write-only restoration on another device leaves the edit outstanding.
+    const bool applySidetone = sidetone >= 0 && sidetone <= 128
+        && (targetedEdit || !headset->supports(CAP_SIDETONE_STATUS));
     apply("sidetone", m_hasSidetoneCapability && applySidetone,
           [&](const QVariant& v) {
               const auto result = headset->setSidetone(static_cast<uint8_t>(qBound(0, v.toInt(), 128)));
@@ -1019,7 +1021,7 @@ HeadsetControlState HeadsetControlMonitor::snapshot() const
     state.sidetoneLevel = sidetoneLevel();
     state.headsetVolumeLevel = headsetVolumeLevel();
     state.headsetVolumeRequestRevision = m_headsetVolumeRequestRevision;
-    state.sidetoneRequestRevision = m_sidetoneRequestRevision;
+    state.sidetoneRequestRevision = sidetoneRevision();
     state.activeDeviceKey = m_activeHeadsetSettingsKey;
     state.hasEqualizerCapability = m_hasEqualizerCapability;
     state.equalizerLayout = m_equalizerLayout;
@@ -1188,10 +1190,8 @@ void HeadsetControlMonitor::clearDeviceState()
     m_micAttached = -1;
     m_sidetoneLevel = -1;
     m_headsetVolumeLevel = -1;
-    m_activeSidetone = -1;
     m_sidetoneMode = headsetcontrol::SidetoneMode::Unknown;
     ++m_sidetoneGeneration;
-    m_sidetoneWriteRequested = false;
     m_activeHeadsetIndex = -1;
     m_headsetVolumeWriteRequested = false;
     m_activeHeadsetSettingsKey = "";
