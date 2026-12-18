@@ -127,11 +127,19 @@ void HeadsetControlMonitor::setSidetone(int value, quint64 requestRevision, quin
     const bool current = generation == m_sidetoneGeneration;
     if (!current || m_hasSidetoneCapability)
         rememberSidetone(level, switchKey);
-    if (current && m_hasSidetoneCapability) {
-        m_settingAttempts.remove("sidetone");
-        m_activeSidetone = level;
-        m_sidetoneWriteRequested = m_appliedSettings.value("sidetone", -1).toInt() != level;
-        applyPendingSettings();
+    const bool matches = m_sidetoneMode == headsetcontrol::SidetoneMode::OnOff
+        ? switchKey == m_activeHeadsetSettingsKey : switchKey.isEmpty();
+    if (m_hasSidetoneCapability && matches) {
+        // Only a current edit may override read-back. If a write-only device
+        // restored an older copy of this preference, reconcile it normally.
+        const bool restore = !current && !activeHeadset()->supports(CAP_SIDETONE_STATUS)
+            && m_activeSidetone != savedSidetone();
+        if (current || restore) {
+            m_settingAttempts.remove("sidetone");
+            m_activeSidetone = savedSidetone();
+            m_sidetoneWriteRequested = current && m_appliedSettings.value("sidetone", -1).toInt() != level;
+            applyPendingSettings();
+        }
     }
     // Acknowledge completion even for failed/skipped writes so optimistic UI can settle.
     emit snapshotReady(snapshot());

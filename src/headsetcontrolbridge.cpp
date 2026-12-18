@@ -132,7 +132,7 @@ void HeadsetControlBridge::connectToMonitor()
     m_thread->start();
     QMetaObject::invokeMethod(
         m_monitor, [monitor = m_monitor] { emit monitor->snapshotReady(monitor->snapshot()); }, Qt::QueuedConnection);
-    const int savedSidetone = UserSettings::instance()->savedSidetoneLevel();
+    const int savedSidetone = UserSettings::instance()->headsetcontrolSidetone();
     const auto switches = UserSettings::instance()->headsetcontrolSidetoneSwitches();
     const int savedHeadsetVolume = UserSettings::instance()->headsetcontrolHeadsetVolume();
     QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, savedSidetone, switches, savedHeadsetVolume] {
@@ -373,7 +373,7 @@ void HeadsetControlBridge::setSidetone(int value)
         return;
     }
     value = qBound(0, value, 128);
-    const int previous = settings->savedSidetoneLevel();
+    const int previous = settings->headsetcontrolSidetone();
     settings->setHeadsetcontrolSidetone(value);
     // An adopted level may not have been saved. A deliberate edit to the saved
     // value still needs a command, even when UserSettings emits no change signal.

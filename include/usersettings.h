@@ -138,8 +138,7 @@ public:
     QVariantMap headsetcontrolSidetoneSwitches() const { return m_headsetcontrolSidetoneSwitches; }
     int headsetcontrolEqualizerPreset() const { return m_headsetcontrolEqualizerPreset; }
     int headsetcontrolInactiveTime() const { return m_headsetcontrolInactiveTime; }
-    int headsetcontrolSidetone() const { return qMax(0, m_headsetcontrolSidetone); }
-    int savedSidetoneLevel() const { return m_headsetcontrolSidetone; }
+    int headsetcontrolSidetone() const { return m_headsetcontrolSidetone; }
     int headsetcontrolHeadsetVolume() const { return m_headsetcontrolHeadsetVolume; }
     int headsetcontrolBluetoothCallVolume() const { return m_headsetcontrolBluetoothCallVolume; }
     int headsetcontrolBluetoothWhenPoweredOn() const { return m_headsetcontrolBluetoothWhenPoweredOn; }
@@ -333,6 +332,7 @@ private:
     QString m_lastError;
 
     void initProperties();
+    void reportSaveFailure(const QString& key);
     bool saveValue(const QString& key, const QVariant& value);
 
     bool m_enableDeviceManager;
@@ -379,7 +379,7 @@ private:
     QVariantMap m_headsetcontrolSidetoneSwitches; // VID:PID:driver name -> sidetone enabled
     int m_headsetcontrolEqualizerPreset;
     int m_headsetcontrolInactiveTime;
-    int m_headsetcontrolSidetone; // -1 until a level has been saved
+    int m_headsetcontrolSidetone;
     int m_headsetcontrolHeadsetVolume; // -1: not set; otherwise hardware volume 0–128
     int m_headsetcontrolBluetoothCallVolume; // -1: not set; only explicit user choices are written
     int m_headsetcontrolBluetoothWhenPoweredOn; // -1: not set; only explicit user choices are written

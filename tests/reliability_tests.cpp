@@ -561,6 +561,28 @@ private slots:
         QCOMPARE(writes.size(), 6); // Restore once when the active device returns.
     }
 
+    void sidetoneSwitchesPersistBeyond128Devices()
+    {
+        auto* settings = UserSettings::instance();
+        const auto previous = settings->headsetcontrolSidetoneSwitches();
+        const auto cleanup = qScopeGuard([&] { settings->setHeadsetcontrolSidetoneSwitches(previous); });
+        QVariantMap switches;
+        for (int i = 0; i < 128; ++i)
+            switches.insert(QString("1234:%1:Test").arg(i, 4, 16, QChar('0')), true);
+        settings->setHeadsetcontrolSidetoneSwitches(switches);
+        QSignalSpy failures(settings, &UserSettings::saveFailed);
+        switches.insert("1234:0080:Test", false);
+        settings->setHeadsetcontrolSidetoneSwitches(switches);
+        QCOMPARE(failures.size(), 0);
+        QCOMPARE(settings->headsetcontrolSidetoneSwitches(), switches);
+        QSettings persisted(QSettings::IniFormat, QSettings::UserScope, "ChrisLauinger77", "QontrolPanel");
+        QCOMPARE(persisted.value("headsetcontrolSidetoneSwitches").toMap(), switches);
+        settings->setHeadsetcontrolSidetoneSwitches({{"", true}});
+        QCOMPARE(failures.size(), 1);
+        QVERIFY(!settings->lastError().isEmpty());
+        QCOMPARE(settings->headsetcontrolSidetoneSwitches(), switches);
+    }
+
     void sidetoneBridgeRetainsLatestRequestUntilAcknowledged()
     {
         auto* settings = UserSettings::instance();
@@ -1465,7 +1487,7 @@ private slots:
         monitor.startMonitoring();
         QCOMPARE(writes.size(), 3);
         QCOMPARE(writes.last().at(1).toInt(), 0);
-        monitor.setSidetone(128, 2, first, monitor.snapshot().activeDeviceKey); // Queued before disconnect.
+        monitor.setSidetone(0, 2, first, monitor.snapshot().activeDeviceKey); // Already restored.
         QCOMPARE(writes.size(), 3);
         QCOMPARE(monitor.snapshot().sidetoneRequestRevision, quint64(2));
         mode = Mode::Unknown;
@@ -1549,31 +1571,45 @@ private slots:
         QCOMPARE(writes.size(), 2);
         QCOMPARE(writes.last().at(1).toInt(), 100); // Shared saved level, fresh retry budget.
         monitor.setSidetone(77, 2, original, {});
-        monitor.requestRefresh();
-        QCOMPARE(writes.size(), 2); // Stale command must never target B, even on a poll.
-        key = first;
+        QCOMPARE(writes.size(), 3); // B restores the updated shared slider preference.
+        QCOMPARE(writes.last().at(1).toInt(), 77);
         monitor.requestRefresh();
         QCOMPARE(writes.size(), 3);
+        writes.clear();
+        key = first;
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 1);
         QCOMPARE(writes.last().at(1).toInt(), 77);
 
         mode = Mode::OnOff;
         monitor.requestRefresh();
-        QCOMPARE(writes.size(), 4);
+        QCOMPARE(writes.size(), 2);
         QCOMPARE(writes.last().at(1).toInt(), 128);
         const auto binary = monitor.snapshot().sidetoneGeneration;
         monitor.stopMonitoring();
         monitor.setSidetone(0, 3, binary, first); // Saved Off before the disconnect.
-        QCOMPARE(writes.size(), 4);
+        QCOMPARE(writes.size(), 2);
         monitor.startMonitoring();
-        QCOMPARE(writes.size(), 5);
+        QCOMPARE(writes.size(), 3);
         QCOMPARE(writes.last().at(1).toInt(), 0);
+        monitor.setSidetone(128, 4, binary, first); // Arrived after A reconnected.
+        QCOMPARE(writes.size(), 4);
+        QCOMPARE(writes.last().at(1).toInt(), 128);
         key = second;
         monitor.requestRefresh();
-        QCOMPARE(writes.size(), 6);
+        QCOMPARE(writes.size(), 5);
         QCOMPARE(writes.last().at(1).toInt(), 128);
-        monitor.setSidetone(0, 4, binary, first);
+        monitor.setSidetone(0, 5, binary, first);
         monitor.requestRefresh();
-        QCOMPARE(writes.size(), 6); // B retains its own fallback.
+        QCOMPARE(writes.size(), 5); // B retains its own fallback.
+        key = first;
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 6);
+        QCOMPARE(writes.last().at(1).toInt(), 0);
+        monitor.setTestProfile(3);
+        monitor.setSidetone(0, 6, binary, first);
+        QCOMPARE(writes.size(), 6); // An expired edit cannot override a reading.
+        QCOMPARE(monitor.snapshot().sidetoneLevel, 85);
     }
 
     void sidetoneTestDeviceAdoptsAndStillAcceptsWrites()

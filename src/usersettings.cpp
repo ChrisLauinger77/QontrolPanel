@@ -18,8 +18,6 @@ bool validSidetoneSwitches(const QVariant& value)
     if (value.metaType().id() != QMetaType::QVariantMap)
         return false;
     const auto entries = value.toMap();
-    if (entries.size() > 128)
-        return false;
     for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
         if (it.key().isEmpty() || it.key().size() > 512 || it.value().metaType().id() != QMetaType::Bool)
             return false;
@@ -59,6 +57,14 @@ UserSettings* UserSettings::instance()
     return m_instance;
 }
 
+void UserSettings::reportSaveFailure(const QString& key)
+{
+    LOG_WARN("Settings", QString("Could not persist setting: %1").arg(key));
+    m_lastError = tr("Could not save settings. Check access to your user profile.");
+    emit lastErrorChanged();
+    emit saveFailed(m_lastError);
+}
+
 bool UserSettings::saveValue(const QString& key, const QVariant& value)
 {
     QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "ChrisLauinger77", "QontrolPanel");
@@ -66,10 +72,7 @@ bool UserSettings::saveValue(const QString& key, const QVariant& value)
     settings.sync();
     if (settings.status() != QSettings::NoError)
     {
-        LOG_WARN("Settings", QString("Could not persist setting: %1").arg(key));
-        m_lastError = tr("Could not save settings. Check access to your user profile.");
-        emit lastErrorChanged();
-        emit saveFailed(m_lastError);
+        reportSaveFailure(key);
         return false;
     }
     if (!m_lastError.isEmpty())
@@ -131,9 +134,8 @@ void UserSettings::initProperties()
     m_headsetcontrolInactiveTime = qBound(0, settings.value("headsetcontrolInactiveTime", 30).toInt(), 90);
     const auto switches = settings.value("headsetcontrolSidetoneSwitches");
     m_headsetcontrolSidetoneSwitches = validSidetoneSwitches(switches) ? switches.toMap() : QVariantMap{};
-    bool validLevel = false;
-    const int level = settings.value("headsetcontrolSidetone").toInt(&validLevel);
-    m_headsetcontrolSidetone = validLevel ? qBound(0, level, 128) : -1;
+    // Older versions never persisted the unchanged default, but restored it on every connection.
+    m_headsetcontrolSidetone = qBound(0, settings.value("headsetcontrolSidetone", 0).toInt(), 128);
     m_headsetcontrolHeadsetVolume = qBound(-1, settings.value("headsetcontrolHeadsetVolume", -1).toInt(), 128);
     m_headsetcontrolBluetoothCallVolume = qBound(-1, settings.value("headsetcontrolBluetoothCallVolume", -1).toInt(), 100);
     m_headsetcontrolBluetoothWhenPoweredOn = qBound(-1, settings.value("headsetcontrolBluetoothWhenPoweredOn", -1).toInt(), 1);
@@ -698,7 +700,11 @@ void UserSettings::setHeadsetcontrolHeadsetVolume(int value)
 
 void UserSettings::setHeadsetcontrolSidetoneSwitches(const QVariantMap& value)
 {
-    if (value == m_headsetcontrolSidetoneSwitches || !validSidetoneSwitches(value))
+    if (!validSidetoneSwitches(value)) {
+        reportSaveFailure("headsetcontrolSidetoneSwitches");
+        return;
+    }
+    if (value == m_headsetcontrolSidetoneSwitches)
         return;
     if (!saveValue("headsetcontrolSidetoneSwitches", value))
         return;

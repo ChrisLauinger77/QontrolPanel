@@ -216,7 +216,8 @@ private slots:
         QCOMPARE(UserSettings::instance()->headsetcontrolNoiseFilter(), -1);
         QCOMPARE(UserSettings::instance()->headsetcontrolMicVolume(), -1);
         QCOMPARE(UserSettings::instance()->headsetcontrolHeadsetVolume(), -1);
-        QCOMPARE(UserSettings::instance()->savedSidetoneLevel(), -1);
+        QVERIFY(!settings.contains("headsetcontrolSidetone"));
+        QCOMPARE(UserSettings::instance()->headsetcontrolSidetone(), 0);
         QCOMPARE(UserSettings::instance()->headsetcontrolAnc(), -1);
         QCOMPARE(UserSettings::instance()->headsetcontrolAncStartupMode(), -1);
         QCOMPARE(UserSettings::instance()->headsetcontrolAncButtonModes(), -1);
