@@ -235,6 +235,7 @@ private:
     int m_fetchIntervalMs;
 
     bool m_hasSidetoneCapability;
+    bool m_canReadSidetone = false;
     bool m_hasHeadsetVolumeCapability = false;
     bool m_canReadHeadsetVolume = false;
     bool m_hasLightsCapability;
