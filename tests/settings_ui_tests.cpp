@@ -468,6 +468,35 @@ private slots:
         QCOMPARE(settings->headsetcontrolSidetone(), 57);
     }
 
+    void sidetoneSwitchAcceptsClickWithoutPress()
+    {
+        auto* settings = UserSettings::instance();
+        settings->setHeadsetcontrolSidetoneSwitches({});
+        settings->setHeadsetcontrolSidetone(0);
+        auto* pane = loadPane("HeadsetControlPane");
+        QVERIFY(pane);
+        auto* toggle = editor(pane, "Sidetone", "checked");
+        QVERIFY(toggle);
+        auto* headset = m_engine->singletonInstance<QObject*>(m_headsetType);
+        QVERIFY(headset->setProperty("sidetoneMode", "OnOff"));
+        QVERIFY(headset->setProperty("deferSidetoneWrites", true));
+        QVERIFY(!toggle->property("checked").toBool());
+        QVERIFY(toggle->setProperty("checked", true));
+        QVERIFY(QMetaObject::invokeMethod(toggle, "clicked"));
+        QCOMPARE(headset->property("pendingSidetoneLevel").toInt(), 128);
+        QCOMPARE(headset->property("sidetoneWriteCount").toInt(), 1);
+        QVERIFY(toggle->setProperty("pressedGeneration", 1.0));
+        QVERIFY(headset->setProperty("sidetoneGeneration", 2));
+        QVERIFY(toggle->setProperty("checked", false));
+        QVERIFY(QMetaObject::invokeMethod(toggle, "clicked"));
+        QCOMPARE(headset->property("sidetoneWriteCount").toInt(), 1);
+        QCOMPARE(toggle->property("pressedGeneration").toDouble(), -1.0);
+        QVERIFY(toggle->setProperty("checked", false));
+        QVERIFY(QMetaObject::invokeMethod(toggle, "clicked"));
+        QCOMPARE(headset->property("pendingSidetoneLevel").toInt(), 0);
+        QCOMPARE(headset->property("sidetoneWriteCount").toInt(), 2);
+    }
+
     void sidetoneSliderFollowsReadbackAndAcceptsAnEdit()
     {
         auto* settings = UserSettings::instance();

@@ -1455,7 +1455,7 @@ private slots:
         QCOMPARE(writes.last().at(1).toInt(), 128);
         QCOMPARE(monitor.snapshot().sidetoneLevel, -1);
         const auto first = monitor.snapshot().sidetoneGeneration;
-        monitor.setSidetone(0, 1, first);
+        monitor.setSidetone(0, 1, first, monitor.snapshot().activeDeviceKey);
         QCOMPARE(writes.size(), 2);
         QCOMPARE(writes.last().at(1).toInt(), 0);
         monitor.requestRefresh();
@@ -1465,14 +1465,14 @@ private slots:
         monitor.startMonitoring();
         QCOMPARE(writes.size(), 3);
         QCOMPARE(writes.last().at(1).toInt(), 0);
-        monitor.setSidetone(128, 2, first); // Queued before disconnect.
+        monitor.setSidetone(128, 2, first, monitor.snapshot().activeDeviceKey); // Queued before disconnect.
         QCOMPARE(writes.size(), 3);
         QCOMPARE(monitor.snapshot().sidetoneRequestRevision, quint64(2));
         mode = Mode::Unknown;
         monitor.requestRefresh();
         QCOMPARE(writes.size(), 4);
         QCOMPARE(writes.last().at(1).toInt(), 37);
-        monitor.setSidetone(49, 3, monitor.snapshot().sidetoneGeneration);
+        monitor.setSidetone(49, 3, monitor.snapshot().sidetoneGeneration, {});
         QCOMPARE(writes.size(), 5);
         QCOMPARE(writes.last().at(1).toInt(), 49);
         QCOMPARE(monitor.snapshot().sidetoneLevel, -1);
@@ -1480,7 +1480,7 @@ private slots:
         monitor.requestRefresh();
         QVERIFY(!monitor.snapshot().hasSidetoneCapability);
         QCOMPARE(monitor.snapshot().sidetoneMode, Mode::Unknown);
-        monitor.setSidetone(64, 4, monitor.snapshot().sidetoneGeneration);
+        monitor.setSidetone(64, 4, monitor.snapshot().sidetoneGeneration, {});
         QCOMPARE(writes.size(), 5);
         unsupported = false;
         mode = Mode::OnOff;
@@ -1495,7 +1495,7 @@ private slots:
         // A failed slider command survives a reconnect as a saved preference,
         // never as an explicit command that could bypass the first read.
         headsetcontrol::setTestProfile(1);
-        monitor.setSidetone(61, 5, monitor.snapshot().sidetoneGeneration);
+        monitor.setSidetone(61, 5, monitor.snapshot().sidetoneGeneration, {});
         QCOMPARE(writes.size(), 6);
         monitor.stopMonitoring();
         monitor.startMonitoring();
@@ -1504,6 +1504,76 @@ private slots:
         QCOMPARE(monitor.snapshot().sidetoneLevel, -1);
         monitor.requestRefresh();
         QCOMPARE(writes.size(), 7);
+    }
+
+    void sidetonePreferencesSurviveFailedAndStaleCommands()
+    {
+        using Mode = headsetcontrol::SidetoneMode;
+        const bool wasEnabled = headsetcontrol::isTestDeviceEnabled();
+        const int previousProfile = headsetcontrol::getTestProfile();
+        const QString first = "1234:0001:A";
+        const QString second = "1234:0002:B";
+        QString key = first;
+        Mode mode = Mode::Levels;
+        HeadsetControlMonitor monitor(nullptr, [] {
+            auto devices = headsetcontrol::discover();
+            std::erase_if(devices, [](const auto& headset) {
+                return headset.vendorId() != 0xF00B || headset.productId() != 0xA00C;
+            });
+            return devices;
+        }, [](const auto& headset) { return headset.getEqualizerInfo(); },
+           [&](const auto&) { return mode; }, [&](const auto&) { return key; });
+        const auto cleanup = qScopeGuard([&] {
+            monitor.stopMonitoring();
+            headsetcontrol::enableTestDevice(wasEnabled);
+            headsetcontrol::setTestProfile(previousProfile);
+        });
+        monitor.setTestProfile(10);
+        monitor.setTestModeEnabled(true);
+        monitor.setDesiredSettings({{"sidetone", 50}});
+        QSignalSpy writes(&monitor, &HeadsetControlMonitor::settingApplied);
+        QSignalSpy errors(&monitor, &HeadsetControlMonitor::operationErrorChanged);
+        monitor.startMonitoring();
+        QCOMPARE(writes.size(), 1);
+        QCOMPARE(writes.last().at(1).toInt(), 50);
+        const auto original = monitor.snapshot().sidetoneGeneration;
+        headsetcontrol::setTestProfile(1);
+        monitor.setSidetone(100, 1, original, {});
+        for (int i = 0; i < 3; ++i)
+            monitor.setDesiredSettings({});
+        QVERIFY(errors.last().at(0).toString().contains("sidetone: retry limit reached"));
+        QCOMPARE(writes.size(), 1);
+        key = second;
+        monitor.requestRefresh();
+        QCOMPARE(monitor.snapshot().activeDeviceKey, second);
+        QCOMPARE(writes.size(), 2);
+        QCOMPARE(writes.last().at(1).toInt(), 100); // Shared saved level, fresh retry budget.
+        monitor.setSidetone(77, 2, original, {});
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 2); // Stale command must never target B, even on a poll.
+        key = first;
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 3);
+        QCOMPARE(writes.last().at(1).toInt(), 77);
+
+        mode = Mode::OnOff;
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 4);
+        QCOMPARE(writes.last().at(1).toInt(), 128);
+        const auto binary = monitor.snapshot().sidetoneGeneration;
+        monitor.stopMonitoring();
+        monitor.setSidetone(0, 3, binary, first); // Saved Off before the disconnect.
+        QCOMPARE(writes.size(), 4);
+        monitor.startMonitoring();
+        QCOMPARE(writes.size(), 5);
+        QCOMPARE(writes.last().at(1).toInt(), 0);
+        key = second;
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 6);
+        QCOMPARE(writes.last().at(1).toInt(), 128);
+        monitor.setSidetone(0, 4, binary, first);
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 6); // B retains its own fallback.
     }
 
     void sidetoneTestDeviceAdoptsAndStillAcceptsWrites()
@@ -1538,14 +1608,14 @@ private slots:
         QSignalSpy errors(&monitor, &HeadsetControlMonitor::operationErrorChanged);
         // Fail only the synthetic device's writes after connection, keeping its cached reachability.
         headsetcontrol::setTestProfile(1);
-        monitor.setSidetone(32, 1, monitor.snapshot().sidetoneGeneration);
+        monitor.setSidetone(32, 1, monitor.snapshot().sidetoneGeneration, {});
         for (bool lights : {false, true})
             monitor.setDesiredSettings({{"lights", lights}});
         monitor.setDesiredSettings({{"lights", false}});
         QVERIFY(errors.last().at(0).toString().contains("sidetone: retry limit reached"));
         QCOMPARE(monitor.snapshot().sidetoneLevel, 85);
         // A new user action retries the same desired value, even after its budget is exhausted.
-        monitor.setSidetone(32, 2, monitor.snapshot().sidetoneGeneration);
+        monitor.setSidetone(32, 2, monitor.snapshot().sidetoneGeneration, {});
         QVERIFY(errors.last().at(0).toString().contains("Test error condition"));
         QVERIFY(!errors.last().at(0).toString().contains("retry limit reached"));
         for (bool lights : {false, true})
@@ -1554,7 +1624,7 @@ private slots:
         QVERIFY(errors.last().at(0).toString().contains("sidetone: retry limit reached"));
         // Recovery also succeeds without selecting a different value or doing a refresh.
         headsetcontrol::setTestProfile(3);
-        monitor.setSidetone(32, 4, monitor.snapshot().sidetoneGeneration);
+        monitor.setSidetone(32, 4, monitor.snapshot().sidetoneGeneration, {});
         QVERIFY(errors.last().at(0).toString().isEmpty());
         QCOMPARE(monitor.snapshot().sidetoneLevel, 32); // Successful library write acknowledgement.
         QCOMPARE(adopted.size(), 1);

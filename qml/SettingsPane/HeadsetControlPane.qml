@@ -519,7 +519,11 @@ ColumnLayout {
                                     pressedGeneration = HeadsetControlBridge.sidetoneGeneration
                             }
                             onClicked: {
-                                if (visible && pressedGeneration === HeadsetControlBridge.sidetoneGeneration)
+                                // Accessibility activation can emit clicked without a press.
+                                const current = HeadsetControlBridge.sidetoneGeneration
+                                const target = pressedGeneration < 0 ? current : pressedGeneration
+                                pressedGeneration = -1
+                                if (visible && target === current)
                                     HeadsetControlBridge.setSidetone(checked ? 128 : 0)
                                 checked = Qt.binding(function() { return sidetoneControls.currentLevel > 0 })
                             }

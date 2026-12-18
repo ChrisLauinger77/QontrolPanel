@@ -9,8 +9,10 @@ namespace
     constexpr int kMinimumFetchIntervalMs = 60000;
 }
 
-HeadsetControlMonitor::HeadsetControlMonitor(QObject *parent, HeadsetDiscovery discover, EqualizerInfoReader readEqualizerInfo, SidetoneModeReader readSidetoneMode)
-    : QObject(parent), m_discoverHeadsets(std::move(discover)), m_readEqualizerInfo(std::move(readEqualizerInfo)), m_readSidetoneMode(std::move(readSidetoneMode)), m_fetchTimer(new QTimer(this)), m_isMonitoring(false), m_fetchIntervalMs(30000), m_hasSidetoneCapability(false), m_hasLightsCapability(false), m_hasLightColorCapability(false), m_hasRotateToMuteCapability(false), m_hasChatMixCapability(false), m_hasVoicePromptsCapability(false), m_hasEqualizerPresetsCapability(false), m_hasInactiveTimeCapability(false), m_deviceName(""), m_batteryStatus("BATTERY_UNAVAILABLE"), m_batteryLevel(-1), m_chatMix(-1), m_anyDeviceFound(false), m_isFetching(false), m_activeHeadsetIndex(-1), m_activeHeadsetSettingsKey(""), m_testModeEnabled(false), m_testProfile(3)
+HeadsetControlMonitor::HeadsetControlMonitor(QObject *parent, HeadsetDiscovery discover,
+    EqualizerInfoReader readEqualizerInfo, SidetoneModeReader readSidetoneMode, DeviceKeyReader readDeviceKey)
+    : QObject(parent), m_discoverHeadsets(std::move(discover)), m_readEqualizerInfo(std::move(readEqualizerInfo)), m_readSidetoneMode(std::move(readSidetoneMode)),
+      m_readDeviceKey(std::move(readDeviceKey)), m_fetchTimer(new QTimer(this)), m_isMonitoring(false), m_fetchIntervalMs(30000), m_hasSidetoneCapability(false), m_hasLightsCapability(false), m_hasLightColorCapability(false), m_hasRotateToMuteCapability(false), m_hasChatMixCapability(false), m_hasVoicePromptsCapability(false), m_hasEqualizerPresetsCapability(false), m_hasInactiveTimeCapability(false), m_deviceName(""), m_batteryStatus("BATTERY_UNAVAILABLE"), m_batteryLevel(-1), m_chatMix(-1), m_anyDeviceFound(false), m_isFetching(false), m_activeHeadsetIndex(-1), m_activeHeadsetSettingsKey(""), m_testModeEnabled(false), m_testProfile(3)
 {
     LOG_INFO("HeadsetControlManager",
              QString("HeadsetControlMonitor initialized - HeadsetControl library version: %1")
@@ -115,23 +117,20 @@ void HeadsetControlMonitor::setHeadsetVolume(int value, quint64 requestRevision)
     emit snapshotReady(snapshot());
 }
 
-void HeadsetControlMonitor::setSidetone(int value, quint64 requestRevision, quint64 generation)
+void HeadsetControlMonitor::setSidetone(int value, quint64 requestRevision, quint64 generation,
+                                        const QString& switchKey)
 {
     m_sidetoneRequestRevision = requestRevision;
-    // Discovery may have replaced the active device while the edit was queued.
-    if (generation == m_sidetoneGeneration && m_hasSidetoneCapability) {
+    // The bridge already persisted the preference. Keep it for future connections
+    // even if discovery replaced the device before this command reached us.
+    const int level = switchKey.isEmpty() ? qBound(0, value, 128) : (value > 0 ? 128 : 0);
+    const bool current = generation == m_sidetoneGeneration;
+    if (!current || m_hasSidetoneCapability)
+        rememberSidetone(level, switchKey);
+    if (current && m_hasSidetoneCapability) {
         m_settingAttempts.remove("sidetone");
-        const bool binary = m_sidetoneMode == headsetcontrol::SidetoneMode::OnOff;
-        const int level = binary ? (value > 0 ? 128 : 0) : qBound(0, value, 128);
+        m_activeSidetone = level;
         m_sidetoneWriteRequested = m_appliedSettings.value("sidetone", -1).toInt() != level;
-        if (binary || !m_sidetoneWriteRequested) {
-            rememberSidetone(level);
-        } else {
-            // Keep a failed slider edit for this device's reconnect without
-            // changing the shared fallback until the write succeeds.
-            m_unconfirmedSliderKey = m_activeHeadsetSettingsKey;
-            m_unconfirmedSliderLevel = level;
-        }
         applyPendingSettings();
     }
     // Acknowledge completion even for failed/skipped writes so optimistic UI can settle.
@@ -463,7 +462,7 @@ headsetcontrol::Headset *HeadsetControlMonitor::activeHeadset()
     return &m_headsets[m_activeHeadsetIndex];
 }
 
-QString HeadsetControlMonitor::activeHeadsetSettingsKey(const headsetcontrol::Headset &headset) const
+QString HeadsetControlMonitor::activeHeadsetSettingsKey(const headsetcontrol::Headset &headset)
 {
     return QString("%1:%2:%3")
         .arg(headset.vendorId(), 4, 16, QChar('0'))
@@ -507,7 +506,7 @@ void HeadsetControlMonitor::updateCapabilities()
         const auto productName = headset.productName();
         newDisplayName = productName.empty() ? newDeviceName
             : QString::fromUtf8(productName.data(), static_cast<qsizetype>(productName.size()));
-        newActiveHeadsetSettingsKey = activeHeadsetSettingsKey(headset);
+        newActiveHeadsetSettingsKey = m_readDeviceKey(headset);
 
         newSidetoneCapability = headset.supports(CAP_SIDETONE);
         if (newSidetoneCapability)
@@ -564,8 +563,10 @@ void HeadsetControlMonitor::updateCapabilities()
     m_equalizerPresetCurves = newEqualizerPresetCurves;
     updateEqualizerInfo();
 
-    if (newActiveHeadsetSettingsKey != m_activeHeadsetSettingsKey ||
-        newSidetoneCapability != m_hasSidetoneCapability || newSidetoneMode != m_sidetoneMode) {
+    const bool sidetoneChanged = newActiveHeadsetSettingsKey != m_activeHeadsetSettingsKey ||
+        newSidetoneCapability != m_hasSidetoneCapability || newSidetoneMode != m_sidetoneMode;
+    if (sidetoneChanged) {
+        m_activeSidetone = -1;
         ++m_sidetoneGeneration;
         m_sidetoneWriteRequested = false;
         m_appliedSettings.remove("sidetone");
@@ -656,12 +657,14 @@ void HeadsetControlMonitor::updateCapabilities()
         m_appliedSettings.clear();
         m_settingAttempts.clear();
     }
+    if (sidetoneChanged && m_hasSidetoneCapability)
+        m_activeSidetone = savedSidetone();
 }
 
 void HeadsetControlMonitor::updateEqualizerInfo()
 {
     auto* headset = activeHeadset();
-    const QString key = headset ? activeHeadsetSettingsKey(*headset) : QString{};
+    const QString key = headset ? m_readDeviceKey(*headset) : QString{};
     // Keep validated presentation metadata across same-device rediscovery. A new
     // handle can still need initialization before writing, tracked separately.
     if (key != m_activeHeadsetSettingsKey || !m_hasEqualizerCapability)
@@ -680,27 +683,25 @@ void HeadsetControlMonitor::updateEqualizerInfo()
     }
 }
 
-int HeadsetControlMonitor::desiredSidetone() const
+int HeadsetControlMonitor::savedSidetone() const
 {
     const int legacy = m_desiredSettings.value("sidetone", -1).toInt();
     if (m_sidetoneMode != headsetcontrol::SidetoneMode::OnOff)
-        return m_unconfirmedSliderKey == m_activeHeadsetSettingsKey ? m_unconfirmedSliderLevel : legacy;
+        return legacy;
     const auto saved = m_desiredSettings.value("sidetoneSwitches").toMap().value(m_activeHeadsetSettingsKey);
     if (saved.isValid())
         return saved.toBool() ? 128 : 0;
     return legacy > 0 ? 128 : legacy; // Keep missing (-1) distinct from saved Off.
 }
 
-void HeadsetControlMonitor::rememberSidetone(int value)
+void HeadsetControlMonitor::rememberSidetone(int value, const QString& switchKey)
 {
-    if (m_sidetoneMode == headsetcontrol::SidetoneMode::OnOff) {
-        auto switches = m_desiredSettings.value("sidetoneSwitches").toMap();
-        switches[m_activeHeadsetSettingsKey] = value > 0;
-        m_desiredSettings["sidetoneSwitches"] = switches;
-    } else {
-        m_unconfirmedSliderKey.clear();
-        m_unconfirmedSliderLevel = -1;
+    if (switchKey.isEmpty()) {
         m_desiredSettings["sidetone"] = value;
+    } else {
+        auto switches = m_desiredSettings.value("sidetoneSwitches").toMap();
+        switches[switchKey] = value > 0;
+        m_desiredSettings["sidetoneSwitches"] = switches;
     }
 }
 
@@ -716,15 +717,16 @@ void HeadsetControlMonitor::updateSidetoneFromDevice()
     const bool binary = m_sidetoneMode == headsetcontrol::SidetoneMode::OnOff;
     const int baseline = binary && observed > 0 ? 128 : observed;
     if (headset && m_hasSidetoneCapability && HeadsetLevelPolicy::decide(headset->supports(CAP_SIDETONE_STATUS), baseline,
-            m_appliedSettings.value("sidetone", -1).toInt(), desiredSidetone(), m_sidetoneWriteRequested) == HeadsetLevelPolicy::Action::Adopt)
+            m_appliedSettings.value("sidetone", -1).toInt(), m_activeSidetone, m_sidetoneWriteRequested) == HeadsetLevelPolicy::Action::Adopt)
     {
         // A read establishes the baseline too; its settings echo must never become a write.
-        rememberSidetone(baseline);
+        const QString switchKey = binary ? m_activeHeadsetSettingsKey : QString{};
+        rememberSidetone(baseline, switchKey);
+        m_activeSidetone = baseline;
         m_appliedSettings["sidetone"] = baseline;
         m_settingAttempts.remove("sidetone");
         m_sidetoneWriteRequested = false;
-        emit sidetoneAdopted(baseline, m_sidetoneRequestRevision,
-                             binary ? m_activeHeadsetSettingsKey : QString{}, m_sidetoneGeneration);
+        emit sidetoneAdopted(baseline, m_sidetoneRequestRevision, switchKey);
     }
 }
 
@@ -751,6 +753,7 @@ void HeadsetControlMonitor::updateHeadsetVolumeFromDevice()
 
 void HeadsetControlMonitor::setDesiredSettings(const QVariantMap& settings)
 {
+    const int previousSidetone = savedSidetone();
     for (auto it = settings.cbegin(); it != settings.cend(); ++it)
     {
         if (it.key() == "lightColor")
@@ -773,6 +776,9 @@ void HeadsetControlMonitor::setDesiredSettings(const QVariantMap& settings)
         if (it.value().toInt() < 0 && it.key() != "sidetone")
             m_appliedSettings.remove(it.key());
     }
+    const int saved = savedSidetone();
+    if (m_hasSidetoneCapability && saved != previousSidetone)
+        m_activeSidetone = saved;
     applyPendingSettings();
 }
 
@@ -785,7 +791,7 @@ void HeadsetControlMonitor::applyPendingSettings()
     auto apply = [&](const QString& key, bool supported, auto writeValue) {
         if (!supported)
             return;
-        const QVariant desired = key == "sidetone" ? QVariant(desiredSidetone()) : m_desiredSettings.value(key);
+        const QVariant desired = key == "sidetone" ? QVariant(m_activeSidetone) : m_desiredSettings.value(key);
         if (!desired.isValid() || m_appliedSettings.value(key) == desired)
             return;
         if (m_settingAttempts.value(key) >= 3)
@@ -810,9 +816,6 @@ void HeadsetControlMonitor::applyPendingSettings()
                 }
                 if (key == "sidetone")
                 {
-                    if (m_sidetoneMode != headsetcontrol::SidetoneMode::OnOff &&
-                        m_unconfirmedSliderKey == m_activeHeadsetSettingsKey)
-                        rememberSidetone(desired.toInt());
                     m_sidetoneWriteRequested = false;
                     emit sidetoneLevelChanged();
                     emit snapshotReady(snapshot());
@@ -854,7 +857,7 @@ void HeadsetControlMonitor::applyPendingSettings()
               return result;
           });
     const bool applySidetone = HeadsetLevelPolicy::decide(headset->supports(CAP_SIDETONE_STATUS), -1,
-        m_appliedSettings.value("sidetone", -1).toInt(), desiredSidetone(),
+        m_appliedSettings.value("sidetone", -1).toInt(), m_activeSidetone,
         m_sidetoneWriteRequested) == HeadsetLevelPolicy::Action::Apply;
     apply("sidetone", m_hasSidetoneCapability && applySidetone,
           [&](const QVariant& v) {
@@ -1157,6 +1160,7 @@ void HeadsetControlMonitor::clearDeviceState()
     m_micAttached = -1;
     m_sidetoneLevel = -1;
     m_headsetVolumeLevel = -1;
+    m_activeSidetone = -1;
     m_sidetoneMode = headsetcontrol::SidetoneMode::Unknown;
     ++m_sidetoneGeneration;
     m_sidetoneWriteRequested = false;

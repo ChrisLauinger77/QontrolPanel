@@ -199,6 +199,7 @@ private:
     bool m_lowBatteryNotificationSent = false;
     bool m_adoptingSidetone = false;
     quint64 m_sidetoneRequestRevision = 0;
+    QString m_sidetoneRequestSwitchKey;
     int m_pendingSidetoneLevel = -1;
     bool m_adoptingHeadsetVolume = false;
     quint64 m_headsetVolumeRequestRevision = 0;

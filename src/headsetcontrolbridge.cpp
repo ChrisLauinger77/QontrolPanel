@@ -108,9 +108,9 @@ void HeadsetControlBridge::connectToMonitor()
         emit lastErrorChanged();
                 });
     connect(m_monitor, &HeadsetControlMonitor::sidetoneAdopted, this,
-            [this](int value, quint64 revision, const QString& switchKey, quint64 generation) {
-                // Only edits for this device supersede a reading from the poll.
-                if (generation == sidetoneGeneration() && revision != m_sidetoneRequestRevision)
+            [this](int value, quint64 revision, const QString& switchKey) {
+                // Ignore older readings of the same saved preference, even across a reconnect.
+                if (switchKey == m_sidetoneRequestSwitchKey && revision != m_sidetoneRequestRevision)
                     return;
                 auto* settings = UserSettings::instance();
                 if (!switchKey.isEmpty()) {
@@ -386,10 +386,14 @@ void HeadsetControlBridge::requestSidetone(int value)
     if (!m_monitor)
         return;
     const quint64 revision = ++m_sidetoneRequestRevision;
+    const auto generation = sidetoneGeneration();
+    const QString switchKey = m_cachedState.sidetoneMode == headsetcontrol::SidetoneMode::OnOff
+        ? activeDeviceKey() : QString{};
+    m_sidetoneRequestSwitchKey = switchKey;
     m_pendingSidetoneLevel = value;
     emit pendingSidetoneLevelChanged();
-    QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, value, revision, generation = sidetoneGeneration()] {
-        monitor->setSidetone(value, revision, generation);
+    QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, value, revision, generation, switchKey] {
+        monitor->setSidetone(value, revision, generation, switchKey);
     }, Qt::QueuedConnection);
 }
 
