@@ -622,6 +622,9 @@ private slots:
         QCOMPARE(bridge->pendingSidetoneLevel(), 128);
         QCOMPARE(settings->headsetcontrolSidetoneSwitches().value(state.activeDeviceKey), QVariant(true));
         QCOMPARE(settings->headsetcontrolSidetone(), 36);
+        QSettings persisted(QSettings::IniFormat, QSettings::UserScope, "ChrisLauinger77", "QontrolPanel");
+        QCOMPARE(persisted.value("headsetcontrolSidetoneSwitches").toMap(), settings->headsetcontrolSidetoneSwitches());
+        QCOMPARE(persisted.value("headsetcontrolSidetone").toInt(), 36);
         state.sidetoneRequestRevision = 9;
         QVERIFY(QMetaObject::invokeMethod(bridge, "applyState", Qt::DirectConnection,
                                          Q_ARG(HeadsetControlState, state)));
@@ -1488,6 +1491,19 @@ private slots:
         monitor.setTestProfile(10);
         QCOMPARE(writes.size(), 6);
         QCOMPARE(writes.last().at(1).toInt(), 49);
+
+        // A failed slider command survives a reconnect as a saved preference,
+        // never as an explicit command that could bypass the first read.
+        headsetcontrol::setTestProfile(1);
+        monitor.setSidetone(61, 5, monitor.snapshot().sidetoneGeneration);
+        QCOMPARE(writes.size(), 6);
+        monitor.stopMonitoring();
+        monitor.startMonitoring();
+        QCOMPARE(writes.size(), 7);
+        QCOMPARE(writes.last().at(1).toInt(), 61);
+        QCOMPARE(monitor.snapshot().sidetoneLevel, -1);
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 7);
     }
 
     void sidetoneTestDeviceAdoptsAndStillAcceptsWrites()

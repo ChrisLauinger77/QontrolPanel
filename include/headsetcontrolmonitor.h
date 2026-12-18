@@ -243,7 +243,9 @@ private:
     int m_sidetoneLevel = -1;
     headsetcontrol::SidetoneMode m_sidetoneMode = headsetcontrol::SidetoneMode::Unknown;
     quint64 m_sidetoneGeneration = 0;
-    int m_requestedSidetone = -1;
+    bool m_sidetoneWriteRequested = false;
+    QString m_unconfirmedSliderKey;
+    int m_unconfirmedSliderLevel = -1;
     quint64 m_sidetoneRequestRevision = 0;
     int m_headsetVolumeLevel = -1;
     bool m_headsetVolumeWriteRequested = false;
