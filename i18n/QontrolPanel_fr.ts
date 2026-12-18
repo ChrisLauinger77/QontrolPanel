@@ -864,6 +864,13 @@ Si vous souhaitez soutenir mon travail, toute contribution serait grandement app
     </message>
 </context>
 <context>
+    <name>HeadsetControlMonitor</name>
+    <message>
+        <source>Sidetone was saved but could not be applied because the headset or its mode changed.</source>
+        <translation>Le réglage du retour de voix a été enregistré, mais il n’a pas pu être appliqué car le casque ou son mode a changé.</translation>
+    </message>
+</context>
+<context>
     <name>HeadsetControlPane</name>
     <message>
         <source>Toggle RGB lights on your headset</source>

@@ -863,6 +863,13 @@ Se você quiser apoiar meu trabalho, qualquer contribuição será muito bem-vin
     </message>
 </context>
 <context>
+    <name>HeadsetControlMonitor</name>
+    <message>
+        <source>Sidetone was saved but could not be applied because the headset or its mode changed.</source>
+        <translation>A configuração de retorno de voz foi salva, mas não pôde ser aplicada porque o headset ou o modo mudou.</translation>
+    </message>
+</context>
+<context>
     <name>HeadsetControlPane</name>
     <message>
         <source>No compatible device found.</source>

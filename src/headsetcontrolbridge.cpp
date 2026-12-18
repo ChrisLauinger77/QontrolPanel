@@ -107,21 +107,7 @@ void HeadsetControlBridge::connectToMonitor()
         m_lastError = error;
         emit lastErrorChanged();
                 });
-    connect(m_monitor, &HeadsetControlMonitor::sidetoneAdopted, this,
-            [this](int value, quint64 revision, const QString& switchKey) {
-                // Ignore older readings of the same saved preference, even across a reconnect.
-                if (switchKey == m_sidetoneRequestSwitchKey && revision != m_sidetoneRequestRevision)
-                    return;
-                auto* settings = UserSettings::instance();
-                if (!switchKey.isEmpty()) {
-                    auto switches = settings->headsetcontrolSidetoneSwitches();
-                    switches[switchKey] = value > 0;
-                    settings->setHeadsetcontrolSidetoneSwitches(switches);
-                    return;
-                }
-                QScopedValueRollback<bool> adopting(m_adoptingSidetone, true);
-                settings->setHeadsetcontrolSidetone(value);
-            });
+    connect(m_monitor, &HeadsetControlMonitor::sidetoneAdopted, this, &HeadsetControlBridge::adoptSidetone);
     connect(m_monitor, &HeadsetControlMonitor::headsetVolumeAdopted, this,
             [this](int value, quint64 revision) {
                 if (revision != m_headsetVolumeRequestRevision)
@@ -359,6 +345,22 @@ void HeadsetControlBridge::requestHeadsetVolume(int value)
     }, Qt::QueuedConnection);
 }
 
+void HeadsetControlBridge::adoptSidetone(int value, quint64 revision, const QString& switchKey)
+{
+    // A later edit to another preference must not hide this one's revision.
+    if (revision < m_sidetoneEditRevisions.value(switchKey))
+        return;
+    auto* settings = UserSettings::instance();
+    if (!switchKey.isEmpty()) {
+        auto switches = settings->headsetcontrolSidetoneSwitches();
+        switches[switchKey] = value > 0;
+        settings->setHeadsetcontrolSidetoneSwitches(switches);
+        return;
+    }
+    QScopedValueRollback<bool> adopting(m_adoptingSidetone, true);
+    settings->setHeadsetcontrolSidetone(value);
+}
+
 void HeadsetControlBridge::setSidetone(int value)
 {
     auto* settings = UserSettings::instance();
@@ -386,14 +388,12 @@ void HeadsetControlBridge::requestSidetone(int value)
     if (!m_monitor)
         return;
     const quint64 revision = ++m_sidetoneRequestRevision;
-    const auto generation = sidetoneGeneration();
-    const QString switchKey = m_cachedState.sidetoneMode == headsetcontrol::SidetoneMode::OnOff
-        ? activeDeviceKey() : QString{};
-    m_sidetoneRequestSwitchKey = switchKey;
+    const auto target = m_cachedState.sidetoneTarget();
+    m_sidetoneEditRevisions.insert(target.switchKey(), revision);
     m_pendingSidetoneLevel = value;
     emit pendingSidetoneLevelChanged();
-    QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, value, revision, generation, switchKey] {
-        monitor->setSidetone(value, revision, generation, switchKey);
+    QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, value, revision, target] {
+        monitor->setSidetone(value, revision, target);
     }, Qt::QueuedConnection);
 }
 

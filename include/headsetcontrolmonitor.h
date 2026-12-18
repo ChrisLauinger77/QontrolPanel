@@ -34,6 +34,17 @@ struct HeadsetControlDevice {
 };
 Q_DECLARE_METATYPE(HeadsetControlDevice)
 
+struct SidetoneTarget
+{
+    QString deviceKey;
+    headsetcontrol::SidetoneMode mode = headsetcontrol::SidetoneMode::Unknown;
+
+    QString switchKey() const
+    {
+        return mode == headsetcontrol::SidetoneMode::OnOff ? deviceKey : QString{};
+    }
+};
+
 struct HeadsetControlState
 {
     bool hasSidetoneCapability = false;
@@ -71,6 +82,10 @@ struct HeadsetControlState
     int headsetVolumeLevel = -1;
     quint64 headsetVolumeRequestRevision = 0;
     QString activeDeviceKey;
+    SidetoneTarget sidetoneTarget() const
+    {
+        return {hasSidetoneCapability ? activeDeviceKey : QString{}, sidetoneMode};
+    }
     bool hasEqualizerCapability = false;
     HeadsetEqualizer::Layout equalizerLayout;
     QVariantList equalizerPresetCurves;
@@ -98,6 +113,7 @@ public:
 
     bool isMonitoring() const;
     HeadsetControlState snapshot() const;
+    void setSidetone(int value, quint64 requestRevision, const SidetoneTarget& target);
     QList<HeadsetControlDevice> getCachedDevices() const { return m_cachedDevices; }
 
     bool hasSidetoneCapability() const { return m_hasSidetoneCapability; }
@@ -144,7 +160,6 @@ public slots:
     void setRotateToMute(bool enabled);
     void setVoicePrompts(bool enabled);
     void setEqualizerPreset(int preset);
-    void setSidetone(int value, quint64 requestRevision, quint64 generation, const QString& switchKey);
     void setHeadsetVolume(int value, quint64 requestRevision = 0);
     void setInactiveTime(int value);
     void setFetchInterval(int intervalMs);

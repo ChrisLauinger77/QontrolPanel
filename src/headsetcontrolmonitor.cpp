@@ -117,29 +117,29 @@ void HeadsetControlMonitor::setHeadsetVolume(int value, quint64 requestRevision)
     emit snapshotReady(snapshot());
 }
 
-void HeadsetControlMonitor::setSidetone(int value, quint64 requestRevision, quint64 generation,
-                                        const QString& switchKey)
+void HeadsetControlMonitor::setSidetone(int value, quint64 requestRevision, const SidetoneTarget& target)
 {
     m_sidetoneRequestRevision = requestRevision;
-    // The bridge already persisted the preference. Keep it for future connections
-    // even if discovery replaced the device before this command reached us.
+    const QString switchKey = target.switchKey();
     const int level = switchKey.isEmpty() ? qBound(0, value, 128) : (value > 0 ? 128 : 0);
-    const bool current = generation == m_sidetoneGeneration;
-    if (!current || m_hasSidetoneCapability)
+    // A reconnect replaces the handle, but a queued edit still belongs to the
+    // same device and mode. Never treat another headset as the explicit target.
+    const bool current = m_hasSidetoneCapability && target.deviceKey == m_activeHeadsetSettingsKey
+        && target.mode == m_sidetoneMode;
+    if (!target.deviceKey.isEmpty())
         rememberSidetone(level, switchKey);
-    const bool matches = m_sidetoneMode == headsetcontrol::SidetoneMode::OnOff
-        ? switchKey == m_activeHeadsetSettingsKey : switchKey.isEmpty();
-    if (m_hasSidetoneCapability && matches) {
-        // Only a current edit may override read-back. If a write-only device
-        // restored an older copy of this preference, reconcile it normally.
-        const bool restore = !current && !activeHeadset()->supports(CAP_SIDETONE_STATUS)
-            && m_activeSidetone != savedSidetone();
-        if (current || restore) {
-            m_settingAttempts.remove("sidetone");
-            m_activeSidetone = savedSidetone();
-            m_sidetoneWriteRequested = current && m_appliedSettings.value("sidetone", -1).toInt() != level;
-            applyPendingSettings();
-        }
+
+    // A different write-only slider can have restored an older shared level.
+    const bool restore = !current && !target.deviceKey.isEmpty() && m_hasSidetoneCapability && switchKey.isEmpty()
+        && m_sidetoneMode != headsetcontrol::SidetoneMode::OnOff
+        && !activeHeadset()->supports(CAP_SIDETONE_STATUS);
+    if (current || (restore && m_activeSidetone != savedSidetone())) {
+        m_settingAttempts.remove("sidetone");
+        m_activeSidetone = savedSidetone();
+        m_sidetoneWriteRequested = current && m_appliedSettings.value("sidetone", -1).toInt() != level;
+        applyPendingSettings();
+    } else if (!current && !restore) {
+        emit operationErrorChanged(tr("Sidetone was saved but could not be applied because the headset or its mode changed."));
     }
     // Acknowledge completion even for failed/skipped writes so optimistic UI can settle.
     emit snapshotReady(snapshot());

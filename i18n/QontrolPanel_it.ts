@@ -862,6 +862,13 @@ Se vuoi supportare il mio lavoro, qualsiasi contributo sarebbe molto apprezzato!
     </message>
 </context>
 <context>
+    <name>HeadsetControlMonitor</name>
+    <message>
+        <source>Sidetone was saved but could not be applied because the headset or its mode changed.</source>
+        <translation>Il tono laterale è stato salvato, ma non è stato possibile applicarlo perché sono cambiate le cuffie o la loro modalità.</translation>
+    </message>
+</context>
+<context>
     <name>HeadsetControlPane</name>
     <message>
         <source>No compatible device found.</source>

@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include <QHash>
 #include <QStringList>
 #include <QtQml/qqmlregistration.h>
 #include <QQmlEngine>
@@ -179,6 +180,7 @@ signals:
 
 private slots:
     void applyState(const HeadsetControlState& state);
+    void adoptSidetone(int value, quint64 revision, const QString& switchKey);
 
 private:
     static HeadsetControlBridge* m_instance;
@@ -199,7 +201,7 @@ private:
     bool m_lowBatteryNotificationSent = false;
     bool m_adoptingSidetone = false;
     quint64 m_sidetoneRequestRevision = 0;
-    QString m_sidetoneRequestSwitchKey;
+    QHash<QString, quint64> m_sidetoneEditRevisions; // Empty key for the shared slider.
     int m_pendingSidetoneLevel = -1;
     bool m_adoptingHeadsetVolume = false;
     quint64 m_headsetVolumeRequestRevision = 0;
