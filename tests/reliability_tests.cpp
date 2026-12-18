@@ -1737,8 +1737,10 @@ private slots:
         connected = false;
         monitor.requestRefresh();
         QVERIFY(!monitor.snapshot().anyDeviceFound);
+        QSignalSpy errors(&monitor, &HeadsetControlMonitor::operationErrorChanged);
         monitor.setSidetone(79, 1, slider);
         monitor.setSidetone(80, 2, slider);
+        QCOMPARE(errors.size(), 0);
         monitor.requestRefresh(); // Another empty poll must not forget the edit.
         QCOMPARE(writes.size(), 0);
         connected = true;
@@ -1783,7 +1785,9 @@ private slots:
         const auto binary = monitor.snapshot().sidetoneTarget();
         connected = false;
         monitor.requestRefresh();
+        errors.clear();
         monitor.setSidetone(0, 6, binary);
+        QCOMPARE(errors.size(), 0);
         const auto beforeSwitchReconnect = adopted.size();
         connected = true;
         monitor.requestRefresh();

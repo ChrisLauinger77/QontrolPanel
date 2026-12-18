@@ -126,19 +126,18 @@ void HeadsetControlMonitor::setSidetone(int value, quint64 requestRevision, cons
     // same device and mode. Never treat another headset as the explicit target.
     const bool current = m_hasSidetoneCapability && target.deviceKey == m_activeHeadsetSettingsKey
         && target.mode == m_sidetoneMode;
-    if (!target.deviceKey.isEmpty()) {
+    if (!target.deviceKey.isEmpty())
         rememberSidetone(level, switchKey);
-        // Keep only the latest completed edit across empty discovery results.
-        // Its value is already stored in the corresponding saved preference.
-        if (!activeHeadset())
-            m_disconnectedSidetoneTarget = target;
-    }
 
     // A different write-only slider can have restored an older shared level.
+    const auto* headset = activeHeadset();
     const bool restore = !current && !target.deviceKey.isEmpty() && m_hasSidetoneCapability && switchKey.isEmpty()
         && m_sidetoneMode != headsetcontrol::SidetoneMode::OnOff
-        && !activeHeadset()->supports(CAP_SIDETONE_STATUS);
-    if (current || (restore && m_activeSidetone != savedSidetone())) {
+        && headset && !headset->supports(CAP_SIDETONE_STATUS);
+    if (!headset && !target.deviceKey.isEmpty()) {
+        // Keep the latest target across empty polls and acknowledge the request below.
+        m_disconnectedSidetoneTarget = target;
+    } else if (current || (restore && m_activeSidetone != savedSidetone())) {
         m_settingAttempts.remove("sidetone");
         m_activeSidetone = savedSidetone();
         m_sidetoneWriteRequested = current && m_appliedSettings.value("sidetone", -1).toInt() != level;
