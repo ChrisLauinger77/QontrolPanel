@@ -1762,6 +1762,14 @@ private slots:
         connected = true;
         monitor.requestRefresh();
         QCOMPARE(writes.size(), 1); // Already at the desired level.
+        QCOMPARE(monitor.snapshot().sidetoneRequestRevision, quint64(3));
+        adopted.clear();
+        connected = false;
+        monitor.requestRefresh();
+        connected = true;
+        monitor.requestRefresh();
+        QCOMPARE(adopted.size(), 1); // The matching read completed the deferred edit.
+        QCOMPARE(adopted.last().at(1).toULongLong(), quint64(3));
 
         connected = false;
         monitor.requestRefresh();
@@ -1771,10 +1779,17 @@ private slots:
         monitor.requestRefresh();
         QCOMPARE(writes.size(), 1); // A different readable device shows its own level.
         QCOMPARE(monitor.snapshot().sidetoneLevel, 85);
+        QCOMPARE(adopted.size(), 2);
+        QCOMPARE(adopted.last().at(0).toInt(), 85);
+        QCOMPARE(adopted.last().at(1).toULongLong(), quint64(4));
+        key = "1234:0003:C";
+        monitor.setTestProfile(10);
+        QCOMPARE(writes.size(), 2); // A write-only slider restores B's reading.
+        QCOMPARE(writes.last().at(1).toInt(), 85);
         key = slider.deviceKey;
-        monitor.requestRefresh();
-        QCOMPARE(writes.size(), 2); // Only the original target can complete the edit.
-        QCOMPARE(writes.last().at(1).toInt(), 30);
+        monitor.setTestProfile(3);
+        QCOMPARE(writes.size(), 2); // B's adoption superseded A's deferred edit.
+        QCOMPARE(adopted.size(), 3);
 
         connected = false;
         monitor.requestRefresh();
@@ -1912,6 +1927,66 @@ private slots:
         QCOMPARE(writes.size(), 0);
     }
 
+    void completedSidetoneEditsAllowHardwareChanges_data()
+    {
+        QTest::addColumn<bool>("exhaustRetries");
+        QTest::addColumn<int>("initial");
+        QTest::newRow("same-value") << false << 50;
+        QTest::newRow("failed-changed") << true << 50;
+        QTest::newRow("failed-unchanged") << true << 85;
+    }
+
+    void completedSidetoneEditsAllowHardwareChanges()
+    {
+        QFETCH(bool, exhaustRetries);
+        QFETCH(int, initial);
+        const bool wasEnabled = headsetcontrol::isTestDeviceEnabled();
+        const int previousProfile = headsetcontrol::getTestProfile();
+        HeadsetControlMonitor monitor(nullptr, [] {
+            auto devices = headsetcontrol::discover();
+            std::erase_if(devices, [](const auto& headset) {
+                return headset.vendorId() != 0xF00B || headset.productId() != 0xA00C;
+            });
+            return devices;
+        });
+        const auto cleanup = qScopeGuard([&] {
+            monitor.stopMonitoring();
+            headsetcontrol::enableTestDevice(wasEnabled);
+            headsetcontrol::setTestProfile(previousProfile);
+        });
+        monitor.setTestProfile(3);
+        monitor.setTestModeEnabled(true);
+        monitor.startMonitoring();
+        const auto target = monitor.snapshot().sidetoneTarget();
+        monitor.setSidetone(initial, 1, target);
+        QCOMPARE(monitor.snapshot().sidetoneLevel, initial);
+        QSignalSpy writes(&monitor, &HeadsetControlMonitor::settingApplied);
+        QSignalSpy adopted(&monitor, &HeadsetControlMonitor::sidetoneAdopted);
+        QSignalSpy errors(&monitor, &HeadsetControlMonitor::operationErrorChanged);
+        if (exhaustRetries) {
+            headsetcontrol::setTestProfile(1);
+            monitor.setSidetone(90, 2, target);
+            monitor.setDesiredSettings({});
+            monitor.setDesiredSettings({});
+            QCOMPARE(errors.size(), 3);
+            QVERIFY(errors.last().at(0).toString().contains("sidetone: retry limit reached"));
+            monitor.setDesiredSettings({});
+            QVERIFY(errors.last().at(0).toString().isEmpty());
+        } else {
+            monitor.setSidetone(initial, 2, target);
+        }
+        QCOMPARE(writes.size(), 0);
+        monitor.requestRefresh(); // The test headset now reports 85.
+        QCOMPARE(writes.size(), 0);
+        QCOMPARE(adopted.size(), 1);
+        QCOMPARE(adopted.first().at(0).toInt(), 85);
+        QCOMPARE(adopted.first().at(1).toULongLong(), quint64(2));
+        QCOMPARE(monitor.snapshot().sidetoneLevel, 85);
+        monitor.requestRefresh();
+        QCOMPARE(adopted.size(), 1);
+        QCOMPARE(writes.size(), 0);
+    }
+
     void sidetoneTestDeviceAdoptsAndStillAcceptsWrites()
     {
         const bool wasEnabled = headsetcontrol::isTestDeviceEnabled();
@@ -1947,7 +2022,6 @@ private slots:
         monitor.setSidetone(32, 1, monitor.snapshot().sidetoneTarget());
         for (bool lights : {false, true})
             monitor.setDesiredSettings({{"lights", lights}});
-        monitor.setDesiredSettings({{"lights", false}});
         QVERIFY(errors.last().at(0).toString().contains("sidetone: retry limit reached"));
         QCOMPARE(monitor.snapshot().sidetoneLevel, 85);
         // A new user action retries the same desired value, even after its budget is exhausted.
@@ -1956,7 +2030,6 @@ private slots:
         QVERIFY(!errors.last().at(0).toString().contains("retry limit reached"));
         for (bool lights : {false, true})
             monitor.setDesiredSettings({{"lights", lights}});
-        monitor.setDesiredSettings({{"lights", false}});
         QVERIFY(errors.last().at(0).toString().contains("sidetone: retry limit reached"));
         // Recovery also succeeds without selecting a different value or doing a refresh.
         headsetcontrol::setTestProfile(3);

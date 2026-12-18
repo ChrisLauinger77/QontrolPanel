@@ -7,6 +7,7 @@ namespace
 {
     constexpr int kDisconnectedFetchIntervalMs = 60000;
     constexpr int kMinimumFetchIntervalMs = 60000;
+    constexpr int kMaxSettingAttempts = 3;
 }
 
 HeadsetControlMonitor::HeadsetControlMonitor(QObject *parent, HeadsetDiscovery discover,
@@ -745,14 +746,18 @@ void HeadsetControlMonitor::updateSidetoneFromDevice()
         return;
 
     const QString switchKey = binary ? m_activeHeadsetSettingsKey : QString{};
-    if (m_pendingSidetone && m_pendingSidetone->target.switchKey() == switchKey) {
-        // Readings still update the display and deduplicate writes. They cannot
-        // replace an outstanding choice, even on another shared slider.
+    if (sidetoneEditTargetsActiveDevice()) {
+        // applyPendingSettings settles a matching baseline without a write.
         m_appliedSettings["sidetone"] = baseline;
         return;
     }
 
-    if (baseline != m_appliedSettings.value("sidetone", -1).toInt()) {
+    // A different readable slider takes ownership of the shared preference,
+    // even if its reading predates delivery of the other device's edit.
+    const bool replacesEdit = m_pendingSidetone && m_pendingSidetone->target.switchKey() == switchKey;
+    if (replacesEdit || baseline != m_appliedSettings.value("sidetone", -1).toInt()) {
+        if (replacesEdit)
+            finishSidetoneEdit();
         rememberSidetone(baseline, switchKey);
         m_appliedSettings["sidetone"] = baseline;
         m_settingAttempts.remove("sidetone");
@@ -809,7 +814,7 @@ void HeadsetControlMonitor::setDesiredSettings(const QVariantMap& settings)
 }
 
 void HeadsetControlMonitor::applyPendingSettings()
-        {
+{
     auto* headset = activeHeadset();
     if (!headset || !m_isMonitoring)
         return;
@@ -820,9 +825,17 @@ void HeadsetControlMonitor::applyPendingSettings()
         if (!supported)
             return;
         const QVariant desired = key == "sidetone" ? QVariant(sidetone) : m_desiredSettings.value(key);
-        if (!desired.isValid() || m_appliedSettings.value(key) == desired)
+        if (!desired.isValid())
             return;
-        if (m_settingAttempts.value(key) >= 3)
+        if (m_appliedSettings.value(key) == desired) {
+            // A matching reading or previous acknowledgement completes a no-op edit.
+            if (key == "sidetone" && targetedEdit) {
+                m_settingAttempts.remove(key);
+                finishSidetoneEdit();
+            }
+            return;
+        }
+        if (m_settingAttempts.value(key) >= kMaxSettingAttempts)
         {
             errors.append(key + ": retry limit reached; refresh to retry");
             return;
@@ -885,8 +898,7 @@ void HeadsetControlMonitor::applyPendingSettings()
                       ? result->volume : -1;
               return result;
           });
-    // Only the original device can acknowledge an explicit edit. Ordinary
-    // write-only restoration on another device leaves the edit outstanding.
+    // Restoration on another write-only headset cannot complete the original edit.
     const bool applySidetone = sidetone >= 0 && sidetone <= 128
         && (targetedEdit || !headset->supports(CAP_SIDETONE_STATUS));
     apply("sidetone", m_hasSidetoneCapability && applySidetone,
@@ -897,6 +909,15 @@ void HeadsetControlMonitor::applyPendingSettings()
                       ? result->current_level : -1;
               return result;
           });
+    if (targetedEdit && headset->supports(CAP_SIDETONE_STATUS)
+        && m_settingAttempts.value("sidetone") >= kMaxSettingAttempts) {
+        // Let the next valid reading replace the failed preference, even if the
+        // headset still reports the value from before the edit.
+        finishSidetoneEdit();
+        m_settingAttempts.remove("sidetone");
+        m_appliedSettings.remove("sidetone");
+        errors.append("sidetone: retry limit reached");
+    }
     const auto entry = m_desiredSettings.value("equalizers").toMap().value(m_activeHeadsetSettingsKey).toMap();
     const bool custom = entry.value("custom", false).toBool() && m_hasEqualizerCapability;
     const int preset = qBound(0, entry.value("preset", m_desiredSettings.value("equalizerPreset", 0)).toInt(),
