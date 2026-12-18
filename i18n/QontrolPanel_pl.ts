@@ -862,6 +862,13 @@ Jeśli chcesz wesprzeć moją pracę, każda wpłata będzie bardzo mile widzian
     </message>
 </context>
 <context>
+    <name>HeadsetControlMonitor</name>
+    <message>
+        <source>Sidetone was saved but could not be applied because the headset or its mode changed.</source>
+        <translation>Zapisano ustawienie Sidetone, ale nie można go zastosować, ponieważ zmienił się zestaw słuchawkowy lub jego tryb.</translation>
+    </message>
+</context>
+<context>
     <name>HeadsetControlPane</name>
     <message>
         <source>Toggle rotate-to-mute feature on your headset</source>

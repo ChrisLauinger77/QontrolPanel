@@ -216,6 +216,8 @@ private slots:
         QCOMPARE(UserSettings::instance()->headsetcontrolNoiseFilter(), -1);
         QCOMPARE(UserSettings::instance()->headsetcontrolMicVolume(), -1);
         QCOMPARE(UserSettings::instance()->headsetcontrolHeadsetVolume(), -1);
+        QVERIFY(!settings.contains("headsetcontrolSidetone"));
+        QCOMPARE(UserSettings::instance()->headsetcontrolSidetone(), 0);
         QCOMPARE(UserSettings::instance()->headsetcontrolAnc(), -1);
         QCOMPARE(UserSettings::instance()->headsetcontrolAncStartupMode(), -1);
         QCOMPARE(UserSettings::instance()->headsetcontrolAncButtonModes(), -1);
@@ -414,6 +416,86 @@ private slots:
         QTRY_VERIFY(card->property("visible").toBool());
         QVERIFY(headset->setProperty("anyDeviceFound", false));
         QTRY_VERIFY(!card->property("visible").toBool());
+    }
+
+    void sidetoneControlsFollowDeviceWithoutWriting()
+    {
+        auto* settings = UserSettings::instance();
+        settings->setHeadsetcontrolSidetoneSwitches({});
+        settings->setHeadsetcontrolSidetone(37);
+        auto* pane = loadPane("HeadsetControlPane");
+        QVERIFY(pane);
+        auto* slider = editor(pane, "Sidetone", "value");
+        auto* toggle = editor(pane, "Sidetone", "checked");
+        QVERIFY(slider && toggle);
+        auto* headset = m_engine->singletonInstance<QObject*>(m_headsetType);
+        QVERIFY(slider->property("visible").toBool());
+        QVERIFY(!toggle->property("visible").toBool());
+        QVERIFY(headset->setProperty("sidetoneMode", "OnOff"));
+        QVERIFY(!slider->property("visible").toBool());
+        QVERIFY(toggle->property("visible").toBool());
+        QVERIFY(toggle->property("checked").toBool()); // Legacy positive level
+        QVERIFY(headset->setProperty("sidetoneLevel", 0));
+        QVERIFY(!toggle->property("checked").toBool());
+        QVERIFY(headset->setProperty("sidetoneLevel", -1));
+        QVERIFY(toggle->property("checked").toBool());
+        QVERIFY(headset->setProperty("hasSidetoneCapability", false));
+        QVERIFY(!toggle->property("visible").toBool());
+        QVERIFY(!slider->property("visible").toBool());
+        QVERIFY(headset->setProperty("hasSidetoneCapability", true));
+        QCOMPARE(headset->property("sidetoneWriteCount").toInt(), 0);
+
+        QVERIFY(headset->setProperty("deferSidetoneWrites", true));
+        QVERIFY(edit(toggle, "checked", false, "clicked"));
+        QCOMPARE(headset->property("pendingSidetoneLevel").toInt(), 0);
+        QVERIFY(headset->setProperty("pendingSidetoneLevel", -1));
+        QVERIFY(!toggle->property("checked").toBool());
+        const auto key = headset->property("activeDeviceKey").toString();
+        QVERIFY(headset->setProperty("activeDeviceKey", "1234:abcd:Other"));
+        QVERIFY(toggle->property("checked").toBool());
+        QVERIFY(headset->setProperty("activeDeviceKey", key));
+        QVERIFY(!toggle->property("checked").toBool());
+        QVERIFY(edit(toggle, "checked", true, "clicked"));
+        QCOMPARE(headset->property("pendingSidetoneLevel").toInt(), 128);
+        QCOMPARE(settings->headsetcontrolSidetone(), 37);
+        QVERIFY(headset->setProperty("pendingSidetoneLevel", -1));
+        QVERIFY(headset->setProperty("sidetoneMode", "Unknown"));
+        QVERIFY(!toggle->property("visible").toBool());
+        QVERIFY(slider->property("visible").toBool());
+        QCOMPARE(slider->property("value").toInt(), 37);
+        QCOMPARE(headset->property("sidetoneWriteCount").toInt(), 2);
+        QVERIFY(edit(slider, "value", 57, "wheelChanged"));
+        QCOMPARE(headset->property("pendingSidetoneLevel").toInt(), 57);
+        QCOMPARE(settings->headsetcontrolSidetone(), 57);
+    }
+
+    void sidetoneSwitchAcceptsClickWithoutPress()
+    {
+        auto* settings = UserSettings::instance();
+        settings->setHeadsetcontrolSidetoneSwitches({});
+        settings->setHeadsetcontrolSidetone(0);
+        auto* pane = loadPane("HeadsetControlPane");
+        QVERIFY(pane);
+        auto* toggle = editor(pane, "Sidetone", "checked");
+        QVERIFY(toggle);
+        auto* headset = m_engine->singletonInstance<QObject*>(m_headsetType);
+        QVERIFY(headset->setProperty("sidetoneMode", "OnOff"));
+        QVERIFY(headset->setProperty("deferSidetoneWrites", true));
+        QVERIFY(!toggle->property("checked").toBool());
+        QVERIFY(toggle->setProperty("checked", true));
+        QVERIFY(QMetaObject::invokeMethod(toggle, "clicked"));
+        QCOMPARE(headset->property("pendingSidetoneLevel").toInt(), 128);
+        QCOMPARE(headset->property("sidetoneWriteCount").toInt(), 1);
+        QVERIFY(toggle->setProperty("pressedGeneration", 1.0));
+        QVERIFY(headset->setProperty("sidetoneGeneration", 2));
+        QVERIFY(toggle->setProperty("checked", false));
+        QVERIFY(QMetaObject::invokeMethod(toggle, "clicked"));
+        QCOMPARE(headset->property("sidetoneWriteCount").toInt(), 1);
+        QCOMPARE(toggle->property("pressedGeneration").toDouble(), -1.0);
+        QVERIFY(toggle->setProperty("checked", false));
+        QVERIFY(QMetaObject::invokeMethod(toggle, "clicked"));
+        QCOMPARE(headset->property("pendingSidetoneLevel").toInt(), 0);
+        QCOMPARE(headset->property("sidetoneWriteCount").toInt(), 2);
     }
 
     void sidetoneSliderFollowsReadbackAndAcceptsAnEdit()

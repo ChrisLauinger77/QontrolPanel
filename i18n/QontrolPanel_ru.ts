@@ -862,6 +862,13 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
     </message>
 </context>
 <context>
+    <name>HeadsetControlMonitor</name>
+    <message>
+        <source>Sidetone was saved but could not be applied because the headset or its mode changed.</source>
+        <translation>Настройка самопрослушивания сохранена, но её не удалось применить из-за смены гарнитуры или режима её работы.</translation>
+    </message>
+</context>
+<context>
     <name>HeadsetControlPane</name>
     <message>
         <source>No compatible device found.</source>

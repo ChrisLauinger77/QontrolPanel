@@ -64,20 +64,30 @@ QtObject {
             }
         }
     }
+    property string sidetoneMode: "Levels"
+    property int sidetoneGeneration: 1
     property int sidetoneLevel: -1
     property int sidetoneWriteCount: 0
     property int pendingSidetoneLevel: -1
     property bool deferSidetoneWrites: false
     function setSidetone(value) {
-        UserSettings.headsetcontrolSidetone = value
-        if (UserSettings.headsetcontrolSidetone === value) {
-            sidetoneWriteCount++
-            pendingSidetoneLevel = value
-            if (!deferSidetoneWrites) {
-                if (sidetoneLevel >= 0)
-                    sidetoneLevel = value
-                pendingSidetoneLevel = -1
-            }
+        if (sidetoneMode === "OnOff") {
+            let entries = Object.assign({}, UserSettings.headsetcontrolSidetoneSwitches)
+            entries[activeDeviceKey] = value > 0
+            UserSettings.headsetcontrolSidetoneSwitches = entries
+            if (UserSettings.headsetcontrolSidetoneSwitches[activeDeviceKey] !== (value > 0))
+                return
+        } else {
+            UserSettings.headsetcontrolSidetone = value
+            if (UserSettings.headsetcontrolSidetone !== value)
+                return
+        }
+        sidetoneWriteCount++
+        pendingSidetoneLevel = value
+        if (!deferSidetoneWrites) {
+            if (sidetoneLevel >= 0)
+                sidetoneLevel = value
+            pendingSidetoneLevel = -1
         }
     }
     property bool testModeEnabled: true

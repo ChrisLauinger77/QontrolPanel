@@ -10,6 +10,7 @@
 #include <headsetcontrol.hpp>
 #include "headsetequalizer.h"
 #include <memory>
+#include <optional>
 #include <functional>
 #include <vector>
 
@@ -34,9 +35,22 @@ struct HeadsetControlDevice {
 };
 Q_DECLARE_METATYPE(HeadsetControlDevice)
 
+struct SidetoneTarget
+{
+    QString deviceKey;
+    headsetcontrol::SidetoneMode mode = headsetcontrol::SidetoneMode::Unknown;
+
+    QString switchKey() const
+    {
+        return mode == headsetcontrol::SidetoneMode::OnOff ? deviceKey : QString{};
+    }
+};
+
 struct HeadsetControlState
 {
     bool hasSidetoneCapability = false;
+    headsetcontrol::SidetoneMode sidetoneMode = headsetcontrol::SidetoneMode::Unknown;
+    quint64 sidetoneGeneration = 0;
     bool hasHeadsetVolumeCapability = false;
     bool canReadHeadsetVolume = false;
     bool hasLightsCapability = false;
@@ -69,6 +83,10 @@ struct HeadsetControlState
     int headsetVolumeLevel = -1;
     quint64 headsetVolumeRequestRevision = 0;
     QString activeDeviceKey;
+    SidetoneTarget sidetoneTarget() const
+    {
+        return {hasSidetoneCapability ? activeDeviceKey : QString{}, sidetoneMode};
+    }
     bool hasEqualizerCapability = false;
     HeadsetEqualizer::Layout equalizerLayout;
     QVariantList equalizerPresetCurves;
@@ -86,12 +104,17 @@ class HeadsetControlMonitor : public QObject
 public:
     using HeadsetDiscovery = std::function<std::vector<headsetcontrol::Headset>()>;
     using EqualizerInfoReader = std::function<std::optional<EqualizerInfo>(const headsetcontrol::Headset&)>;
+    using DeviceKeyReader = std::function<QString(const headsetcontrol::Headset&)>;
+    using SidetoneModeReader = std::function<headsetcontrol::SidetoneMode(const headsetcontrol::Headset&)>;
     explicit HeadsetControlMonitor(QObject *parent = nullptr, HeadsetDiscovery discover = headsetcontrol::discover,
-        EqualizerInfoReader readEqualizerInfo = [](const headsetcontrol::Headset& headset) { return headset.getEqualizerInfo(); });
+        EqualizerInfoReader readEqualizerInfo = [](const headsetcontrol::Headset& headset) { return headset.getEqualizerInfo(); },
+        SidetoneModeReader readSidetoneMode = &headsetcontrol::Headset::getSidetoneMode,
+        DeviceKeyReader readDeviceKey = activeHeadsetSettingsKey);
     ~HeadsetControlMonitor();
 
     bool isMonitoring() const;
     HeadsetControlState snapshot() const;
+    void setSidetone(int value, quint64 requestRevision, const SidetoneTarget& target);
     QList<HeadsetControlDevice> getCachedDevices() const { return m_cachedDevices; }
 
     bool hasSidetoneCapability() const { return m_hasSidetoneCapability; }
@@ -138,7 +161,6 @@ public slots:
     void setRotateToMute(bool enabled);
     void setVoicePrompts(bool enabled);
     void setEqualizerPreset(int preset);
-    void setSidetone(int value, quint64 requestRevision = 0);
     void setHeadsetVolume(int value, quint64 requestRevision = 0);
     void setInactiveTime(int value);
     void setFetchInterval(int intervalMs);
@@ -163,7 +185,7 @@ signals:
     void micMutedChanged();
     void micAttachedChanged();
     void sidetoneLevelChanged();
-    void sidetoneAdopted(int value, quint64 requestRevision);
+    void sidetoneAdopted(int value, quint64 requestRevision, const QString& switchKey);
     void headsetVolumeLevelChanged();
     void headsetVolumeAdopted(int value, quint64 requestRevision);
     void equalizerPresetNamesChanged();
@@ -183,6 +205,11 @@ private:
     void updateDeviceCache();
     void updateCapabilities();
     void updateSidetoneFromDevice();
+    int savedSidetone() const;
+    bool sidetoneEditTargetsActiveDevice() const;
+    quint64 sidetoneRevision() const;
+    void finishSidetoneEdit();
+    void rememberSidetone(int value, const QString& switchKey);
     void updateHeadsetVolumeFromDevice();
     void applyPendingSettings();
     void updateEqualizerInfo();
@@ -191,13 +218,15 @@ private:
     QVariantMap m_appliedSettings;
     QMap<QString, int> m_settingAttempts;
     headsetcontrol::Headset* activeHeadset();
-    QString activeHeadsetSettingsKey(const headsetcontrol::Headset& headset) const;
+    static QString activeHeadsetSettingsKey(const headsetcontrol::Headset& headset);
     QString batteryStatusToString(battery_status status) const;
     QString batteryStatusFromError(const headsetcontrol::DeviceError& error) const;
     QStringList getCapabilityList(const headsetcontrol::Headset& headset) const;
 
     HeadsetDiscovery m_discoverHeadsets;
     EqualizerInfoReader m_readEqualizerInfo;
+    SidetoneModeReader m_readSidetoneMode;
+    DeviceKeyReader m_readDeviceKey;
     QTimer* m_fetchTimer;
     QList<HeadsetControlDevice> m_cachedDevices;
     std::vector<headsetcontrol::Headset> m_headsets;
@@ -206,6 +235,7 @@ private:
     int m_fetchIntervalMs;
 
     bool m_hasSidetoneCapability;
+    bool m_canReadSidetone = false;
     bool m_hasHeadsetVolumeCapability = false;
     bool m_canReadHeadsetVolume = false;
     bool m_hasLightsCapability;
@@ -234,8 +264,15 @@ private:
     int m_micMuted = -1;
     int m_micAttached = -1;
     int m_sidetoneLevel = -1;
-    bool m_sidetoneWriteRequested = false;
-    quint64 m_sidetoneRequestRevision = 0;
+    headsetcontrol::SidetoneMode m_sidetoneMode = headsetcontrol::SidetoneMode::Unknown;
+    quint64 m_sidetoneGeneration = 0;
+    struct SidetoneEdit {
+        SidetoneTarget target;
+        int level;
+        quint64 revision;
+    };
+    std::optional<SidetoneEdit> m_pendingSidetone;
+    quint64 m_lastSidetoneRevision = 0;
     int m_headsetVolumeLevel = -1;
     bool m_headsetVolumeWriteRequested = false;
     quint64 m_headsetVolumeRequestRevision = 0;

@@ -51,7 +51,7 @@ HeadsetControlBridge::HeadsetControlBridge(QObject *parent)
         syncDesiredSettings();
     });
     connect(settings, &UserSettings::headsetcontrolSidetoneChanged, this, [this, settings] {
-        if (m_adoptingSidetone || !m_monitor)
+        if (m_adoptingSidetone || !m_monitor || m_cachedState.sidetoneMode == headsetcontrol::SidetoneMode::OnOff)
             return;
         requestSidetone(settings->headsetcontrolSidetone());
     });
@@ -107,14 +107,7 @@ void HeadsetControlBridge::connectToMonitor()
         m_lastError = error;
         emit lastErrorChanged();
                 });
-    connect(m_monitor, &HeadsetControlMonitor::sidetoneAdopted, this,
-            [this](int value, quint64 revision) {
-                // Do not overwrite a slider edit made after this poll started.
-                if (revision != m_sidetoneRequestRevision)
-                    return;
-                QScopedValueRollback<bool> adopting(m_adoptingSidetone, true);
-                UserSettings::instance()->setHeadsetcontrolSidetone(value);
-            });
+    connect(m_monitor, &HeadsetControlMonitor::sidetoneAdopted, this, &HeadsetControlBridge::adoptSidetone);
     connect(m_monitor, &HeadsetControlMonitor::headsetVolumeAdopted, this,
             [this](int value, quint64 revision) {
                 if (revision != m_headsetVolumeRequestRevision)
@@ -126,9 +119,11 @@ void HeadsetControlBridge::connectToMonitor()
     QMetaObject::invokeMethod(
         m_monitor, [monitor = m_monitor] { emit monitor->snapshotReady(monitor->snapshot()); }, Qt::QueuedConnection);
     const int savedSidetone = UserSettings::instance()->headsetcontrolSidetone();
+    const auto switches = UserSettings::instance()->headsetcontrolSidetoneSwitches();
     const int savedHeadsetVolume = UserSettings::instance()->headsetcontrolHeadsetVolume();
-    QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, savedSidetone, savedHeadsetVolume] {
-        monitor->setDesiredSettings({{"sidetone", savedSidetone}, {"headsetVolume", savedHeadsetVolume}});
+    QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, savedSidetone, switches, savedHeadsetVolume] {
+        monitor->setDesiredSettings({{"sidetone", savedSidetone}, {"sidetoneSwitches", switches},
+                                     {"headsetVolume", savedHeadsetVolume}});
     }, Qt::QueuedConnection);
     syncDesiredSettings();
     setFetchRate(UserSettings::instance()->headsetcontrolFetchRate());
@@ -350,9 +345,35 @@ void HeadsetControlBridge::requestHeadsetVolume(int value)
     }, Qt::QueuedConnection);
 }
 
+void HeadsetControlBridge::adoptSidetone(int value, quint64 revision, const QString& switchKey)
+{
+    // A later edit to another preference must not hide this one's revision.
+    if (revision < m_sidetoneEditRevisions.value(switchKey))
+        return;
+    auto* settings = UserSettings::instance();
+    if (!switchKey.isEmpty()) {
+        auto switches = settings->headsetcontrolSidetoneSwitches();
+        switches[switchKey] = value > 0;
+        settings->setHeadsetcontrolSidetoneSwitches(switches);
+        return;
+    }
+    QScopedValueRollback<bool> adopting(m_adoptingSidetone, true);
+    settings->setHeadsetcontrolSidetone(value);
+}
+
 void HeadsetControlBridge::setSidetone(int value)
 {
     auto* settings = UserSettings::instance();
+    if (!hasSidetoneCapability() || activeDeviceKey().isEmpty())
+        return;
+    if (m_cachedState.sidetoneMode == headsetcontrol::SidetoneMode::OnOff) {
+        auto switches = settings->headsetcontrolSidetoneSwitches();
+        switches[activeDeviceKey()] = value > 0;
+        settings->setHeadsetcontrolSidetoneSwitches(switches);
+        if (settings->headsetcontrolSidetoneSwitches() == switches)
+            requestSidetone(value > 0 ? 128 : 0);
+        return;
+    }
     value = qBound(0, value, 128);
     const int previous = settings->headsetcontrolSidetone();
     settings->setHeadsetcontrolSidetone(value);
@@ -367,10 +388,12 @@ void HeadsetControlBridge::requestSidetone(int value)
     if (!m_monitor)
         return;
     const quint64 revision = ++m_sidetoneRequestRevision;
+    const auto target = m_cachedState.sidetoneTarget();
+    m_sidetoneEditRevisions.insert(target.switchKey(), revision);
     m_pendingSidetoneLevel = value;
     emit pendingSidetoneLevelChanged();
-    QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, value, revision] {
-        monitor->setSidetone(value, revision);
+    QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, value, revision, target] {
+        monitor->setSidetone(value, revision, target);
     }, Qt::QueuedConnection);
 }
 
@@ -600,6 +623,15 @@ int HeadsetControlBridge::micAttached() const
     return m_cachedState.micAttached;
 }
 
+QString HeadsetControlBridge::sidetoneMode() const
+{
+    switch (m_cachedState.sidetoneMode) {
+    case headsetcontrol::SidetoneMode::OnOff: return QStringLiteral("OnOff");
+    case headsetcontrol::SidetoneMode::Levels: return QStringLiteral("Levels");
+    default: return QStringLiteral("Unknown");
+    }
+}
+
 int HeadsetControlBridge::sidetoneLevel() const
 {
     return m_cachedState.sidetoneLevel;
@@ -653,7 +685,10 @@ void HeadsetControlBridge::applyState(const HeadsetControlState& state)
         || previous.equalizerPresetCurves != state.equalizerPresetCurves)
         updateEqualizerModel(previous.activeDeviceKey != state.activeDeviceKey);
     // Earlier command acknowledgements must not reset a newer wheel/drag target.
-    if (m_pendingSidetoneLevel >= 0 && state.sidetoneRequestRevision >= m_sidetoneRequestRevision)
+    const bool sidetoneChanged = previous.sidetoneGeneration != state.sidetoneGeneration
+        || previous.activeDeviceKey != state.activeDeviceKey || previous.sidetoneMode != state.sidetoneMode
+        || previous.hasSidetoneCapability != state.hasSidetoneCapability;
+    if (m_pendingSidetoneLevel >= 0 && (sidetoneChanged || state.sidetoneRequestRevision >= m_sidetoneRequestRevision))
     {
         m_pendingSidetoneLevel = -1;
         emit pendingSidetoneLevelChanged();
@@ -666,7 +701,7 @@ void HeadsetControlBridge::applyState(const HeadsetControlState& state)
     }
 
     const bool capabilitiesChangedNow =
-        previous.hasSidetoneCapability != m_cachedState.hasSidetoneCapability ||
+        sidetoneChanged ||
         previous.hasHeadsetVolumeCapability != m_cachedState.hasHeadsetVolumeCapability ||
         previous.canReadHeadsetVolume != m_cachedState.canReadHeadsetVolume ||
         previous.hasLightsCapability != m_cachedState.hasLightsCapability ||
