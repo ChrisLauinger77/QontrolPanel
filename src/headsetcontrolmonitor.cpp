@@ -126,8 +126,13 @@ void HeadsetControlMonitor::setSidetone(int value, quint64 requestRevision, cons
     // same device and mode. Never treat another headset as the explicit target.
     const bool current = m_hasSidetoneCapability && target.deviceKey == m_activeHeadsetSettingsKey
         && target.mode == m_sidetoneMode;
-    if (!target.deviceKey.isEmpty())
+    if (!target.deviceKey.isEmpty()) {
         rememberSidetone(level, switchKey);
+        // Keep only the latest completed edit across empty discovery results.
+        // Its value is already stored in the corresponding saved preference.
+        if (!activeHeadset())
+            m_disconnectedSidetoneTarget = target;
+    }
 
     // A different write-only slider can have restored an older shared level.
     const bool restore = !current && !target.deviceKey.isEmpty() && m_hasSidetoneCapability && switchKey.isEmpty()
@@ -724,6 +729,20 @@ void HeadsetControlMonitor::updateSidetoneFromDevice()
     }
     const bool binary = m_sidetoneMode == headsetcontrol::SidetoneMode::OnOff;
     const int baseline = binary && observed > 0 ? 128 : observed;
+    if (headset && m_disconnectedSidetoneTarget) {
+        const auto& target = *m_disconnectedSidetoneTarget;
+        const bool resume = m_hasSidetoneCapability && target.deviceKey == m_activeHeadsetSettingsKey
+            && target.mode == m_sidetoneMode;
+        m_disconnectedSidetoneTarget.reset();
+        if (resume) {
+            // This reading precedes the deferred write. Use it for deduplication
+            // and retries without adopting it over the user's saved choice.
+            if (baseline >= 0)
+                m_appliedSettings["sidetone"] = baseline;
+            m_sidetoneWriteRequested = m_activeSidetone != baseline;
+            return;
+        }
+    }
     if (headset && m_hasSidetoneCapability && HeadsetLevelPolicy::decide(headset->supports(CAP_SIDETONE_STATUS), baseline,
             m_appliedSettings.value("sidetone", -1).toInt(), m_activeSidetone, m_sidetoneWriteRequested) == HeadsetLevelPolicy::Action::Adopt)
     {

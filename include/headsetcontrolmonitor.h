@@ -10,6 +10,7 @@
 #include <headsetcontrol.hpp>
 #include "headsetequalizer.h"
 #include <memory>
+#include <optional>
 #include <functional>
 #include <vector>
 
@@ -262,6 +263,7 @@ private:
     headsetcontrol::SidetoneMode m_sidetoneMode = headsetcontrol::SidetoneMode::Unknown;
     quint64 m_sidetoneGeneration = 0;
     bool m_sidetoneWriteRequested = false;
+    std::optional<SidetoneTarget> m_disconnectedSidetoneTarget;
     int m_activeSidetone = -1;
     quint64 m_sidetoneRequestRevision = 0;
     int m_headsetVolumeLevel = -1;
