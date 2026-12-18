@@ -65,6 +65,7 @@ void HeadsetControlMonitor::stopMonitoring()
 
     m_isMonitoring = false;
     m_fetchTimer->stop();
+    m_disconnectedSidetoneTarget.reset();
 
     clearDeviceState();
     emit operationErrorChanged({});
@@ -135,8 +136,9 @@ void HeadsetControlMonitor::setSidetone(int value, quint64 requestRevision, cons
         && m_sidetoneMode != headsetcontrol::SidetoneMode::OnOff
         && headset && !headset->supports(CAP_SIDETONE_STATUS);
     if (!headset && !target.deviceKey.isEmpty()) {
-        // Keep the latest target across empty polls and acknowledge the request below.
-        m_disconnectedSidetoneTarget = target;
+        // An edit delivered after stop only updates the saved preference.
+        if (m_isMonitoring)
+            m_disconnectedSidetoneTarget = target;
     } else if (current || (restore && m_activeSidetone != savedSidetone())) {
         m_settingAttempts.remove("sidetone");
         m_activeSidetone = savedSidetone();
