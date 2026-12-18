@@ -43,6 +43,8 @@ class HeadsetControlBridge : public QObject
     Q_PROPERTY(int chatMix READ chatMix NOTIFY chatMixChanged)
     Q_PROPERTY(int micMuted READ micMuted NOTIFY micMutedChanged)
     Q_PROPERTY(int micAttached READ micAttached NOTIFY micAttachedChanged)
+    Q_PROPERTY(QString sidetoneMode READ sidetoneMode NOTIFY capabilitiesChanged)
+    Q_PROPERTY(quint64 sidetoneGeneration READ sidetoneGeneration NOTIFY capabilitiesChanged)
     Q_PROPERTY(int sidetoneLevel READ sidetoneLevel NOTIFY sidetoneLevelChanged)
     Q_PROPERTY(int pendingSidetoneLevel READ pendingSidetoneLevel NOTIFY pendingSidetoneLevelChanged)
     Q_PROPERTY(int headsetVolumeLevel READ headsetVolumeLevel NOTIFY headsetVolumeLevelChanged)
@@ -128,6 +130,8 @@ public:
     int chatMix() const;
     int micMuted() const;
     int micAttached() const;
+    QString sidetoneMode() const;
+    quint64 sidetoneGeneration() const { return m_cachedState.sidetoneGeneration; }
     int sidetoneLevel() const;
     int pendingSidetoneLevel() const { return m_pendingSidetoneLevel; }
     int headsetVolumeLevel() const;

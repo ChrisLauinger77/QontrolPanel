@@ -123,6 +123,7 @@ Relevant settings live in `UserSettings`:
 - `headsetcontrolEqualizers` (per VID/PID/driver-name custom/preset selection and custom band values)
 - `headsetcontrolInactiveTime`
 - `headsetcontrolSidetone`
+- `headsetcontrolSidetoneSwitches` (per VID/PID/driver-name boolean)
 - `headsetcontrolHeadsetVolume` (-1: not set; otherwise 0–128 hardware volume)
 - `headsetcontrolBluetoothCallVolume` (-1: not set; 0–100)
 - `headsetcontrolBluetoothWhenPoweredOn` (-1: not set; 0–1)
@@ -222,13 +223,17 @@ Mute status uses `CAP_MICROPHONE_MUTE_STATUS` and `getMicMuteStatus()`. On the s
 
 These queries can issue additional battery requests, wake handshakes, or key reads, including a roughly 3.75-second timeout on an offline Maxwell. They run at the existing fetch rate (at least 60 seconds), without a separate timer or write retry. The tray mute text and both settings status lines say "last reading"; unknown values are hidden. Test mode reports unmuted (`0`) and attached (`1`). The synthetic error profile remains selectable for write-retry testing, but its failed battery query skips microphone reads.
 
-## Sidetone read-back
+## Sidetone mode and read-back
 
-The device cache, state snapshot, and bridge expose `sidetoneLevel` on the normalised 0–128 scale, or `-1` when unknown. Reachable devices advertising `CAP_SIDETONE_STATUS` are queried during polling, before pending settings are applied. The slider uses the reported level when available and the saved setting otherwise.
+HeadsetControl revision `782193815ca38f89730a11e256786e85599ab1d7` provides `Headset::getSidetoneMode()`. The monitor checks `CAP_SIDETONE` for control support and reads mode metadata without opening HID. The pane hides unsupported controls, shows a switch for `OnOff`, and uses the 0–128 slider for `Levels` and `Unknown`. A device or mode change invalidates pending edits, including a drag that began before the change.
+
+Switch edits save a boolean in `headsetcontrolSidetoneSwitches` under the same VID/PID/driver-name key as equalizers. Without an entry, zero in `headsetcontrolSidetone` means Off and any positive level means On. Binary reads and edits leave the slider preference intact. A write-only headset restores a saved preference once per connection, using 0 or 128 for the switch. Without a saved value the UI defaults to zero and sends nothing.
+
+The device cache, state snapshot, and bridge expose `sidetoneLevel` on the normalised 0–128 scale, or `-1` when unknown. Reachable devices advertising `CAP_SIDETONE_STATUS` are queried during polling, before pending settings are applied. Both controls use pending edits first, then the reported level, then the saved preference.
 
 On the first successful read for the active headset, or when the read differs from the last applied level, the monitor adopts the device value as both its desired value and its new baseline. It clears sidetone retries and signals the bridge to update `UserSettings`. The bridge suppresses write feedback during adoption; unrelated settings snapshots omit sidetone. A request revision prevents an older adoption from overwriting a newer slider edit. Failed initial reads leave the level unknown and do not restore the default zero; explicit user edits can still write.
 
-A successful slider write updates the reported level from the library's acknowledgement. While a command is pending, the bridge exposes its requested level separately so consecutive wheel edits accumulate. Snapshots carry the processed request revision; only completion of the latest request releases that optimistic value, including on failure. Subsequent polls adopt changes made on the headset or in another application. The baseline resets when monitoring stops or the active headset changes. Devices without read-back retain saved-level restoration and bounded write retries.
+Only readable devices update the displayed level from a successful acknowledgement. For write-only devices the reported level stays at `-1`. While a command is pending, the bridge exposes its requested level separately so consecutive wheel edits accumulate. Snapshots carry the processed request revision; only completion of the latest request releases that optimistic value, including on failure. Subsequent polls adopt changes made on the headset or in another application. The baseline resets when monitoring stops or the active headset changes. Devices without read-back retain saved-level restoration and bounded write retries.
 
 The upstream test device reads back a fixed level of `85`. Slider edits still call `setSidetone`; the next fetch returns to `85`, simulating an external change. Reliability tests filter discovery to this synthetic device before any queries or writes, and cover first-read adoption, explicit writes, external changes, reset, and unrelated settings updates. Policy tests additionally cover failed reads, retries, and write-only headsets.
 

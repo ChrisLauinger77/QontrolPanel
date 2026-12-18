@@ -13,6 +13,20 @@ constexpr int kMinHeadsetcontrolLowBatteryThreshold = 1;
 constexpr int kMaxHeadsetcontrolLowBatteryThreshold = 30;
 constexpr int kMinHeadsetcontrolFetchRate = 60;
 
+bool validSidetoneSwitches(const QVariant& value)
+{
+    if (value.metaType().id() != QMetaType::QVariantMap)
+        return false;
+    const auto entries = value.toMap();
+    if (entries.size() > 128)
+        return false;
+    for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+        if (it.key().isEmpty() || it.key().size() > 512 || it.value().metaType().id() != QMetaType::Bool)
+            return false;
+    }
+    return true;
+}
+
 bool validHeadsetLightColor(const QString& value)
 {
     static const QRegularExpression pattern(QStringLiteral("\\A#[0-9a-fA-F]{6}\\z"));
@@ -115,7 +129,11 @@ void UserSettings::initProperties()
         settings.value("headsetcontrolEqualizers", QVariantMap{})).value_or(QVariantMap{});
     m_headsetcontrolEqualizerPreset = qMax(0, settings.value("headsetcontrolEqualizerPreset", 0).toInt());
     m_headsetcontrolInactiveTime = qBound(0, settings.value("headsetcontrolInactiveTime", 30).toInt(), 90);
-    m_headsetcontrolSidetone = qBound(0, settings.value("headsetcontrolSidetone", 0).toInt(), 128);
+    const auto switches = settings.value("headsetcontrolSidetoneSwitches");
+    m_headsetcontrolSidetoneSwitches = validSidetoneSwitches(switches) ? switches.toMap() : QVariantMap{};
+    bool validLevel = false;
+    const int level = settings.value("headsetcontrolSidetone").toInt(&validLevel);
+    m_headsetcontrolSidetone = validLevel ? qBound(0, level, 128) : -1;
     m_headsetcontrolHeadsetVolume = qBound(-1, settings.value("headsetcontrolHeadsetVolume", -1).toInt(), 128);
     m_headsetcontrolBluetoothCallVolume = qBound(-1, settings.value("headsetcontrolBluetoothCallVolume", -1).toInt(), 100);
     m_headsetcontrolBluetoothWhenPoweredOn = qBound(-1, settings.value("headsetcontrolBluetoothWhenPoweredOn", -1).toInt(), 1);
@@ -676,6 +694,16 @@ void UserSettings::setHeadsetcontrolHeadsetVolume(int value)
         m_headsetcontrolHeadsetVolume = value;
         emit headsetcontrolHeadsetVolumeChanged();
     }
+}
+
+void UserSettings::setHeadsetcontrolSidetoneSwitches(const QVariantMap& value)
+{
+    if (value == m_headsetcontrolSidetoneSwitches || !validSidetoneSwitches(value))
+        return;
+    if (!saveValue("headsetcontrolSidetoneSwitches", value))
+        return;
+    m_headsetcontrolSidetoneSwitches = value;
+    emit headsetcontrolSidetoneSwitchesChanged();
 }
 
 void UserSettings::setHeadsetcontrolSidetone(int value)

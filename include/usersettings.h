@@ -53,6 +53,7 @@ class UserSettings : public QObject
     Q_PROPERTY(bool headsetcontrolRotateToMute READ headsetcontrolRotateToMute WRITE setHeadsetcontrolRotateToMute NOTIFY headsetcontrolRotateToMuteChanged)
     Q_PROPERTY(bool headsetcontrolVoicePrompts READ headsetcontrolVoicePrompts WRITE setHeadsetcontrolVoicePrompts NOTIFY headsetcontrolVoicePromptsChanged)
     Q_PROPERTY(QVariantMap headsetcontrolEqualizers READ headsetcontrolEqualizers WRITE setHeadsetcontrolEqualizers NOTIFY headsetcontrolEqualizersChanged)
+    Q_PROPERTY(QVariantMap headsetcontrolSidetoneSwitches READ headsetcontrolSidetoneSwitches WRITE setHeadsetcontrolSidetoneSwitches NOTIFY headsetcontrolSidetoneSwitchesChanged)
     Q_PROPERTY(int headsetcontrolEqualizerPreset READ headsetcontrolEqualizerPreset WRITE setHeadsetcontrolEqualizerPreset NOTIFY headsetcontrolEqualizerPresetChanged)
     Q_PROPERTY(int headsetcontrolInactiveTime READ headsetcontrolInactiveTime WRITE setHeadsetcontrolInactiveTime NOTIFY headsetcontrolInactiveTimeChanged)
     Q_PROPERTY(int headsetcontrolSidetone READ headsetcontrolSidetone WRITE setHeadsetcontrolSidetone NOTIFY headsetcontrolSidetoneChanged)
@@ -134,9 +135,11 @@ public:
     bool headsetcontrolRotateToMute() const { return m_headsetcontrolRotateToMute; }
     bool headsetcontrolVoicePrompts() const { return m_headsetcontrolVoicePrompts; }
     QVariantMap headsetcontrolEqualizers() const { return m_headsetcontrolEqualizers; }
+    QVariantMap headsetcontrolSidetoneSwitches() const { return m_headsetcontrolSidetoneSwitches; }
     int headsetcontrolEqualizerPreset() const { return m_headsetcontrolEqualizerPreset; }
     int headsetcontrolInactiveTime() const { return m_headsetcontrolInactiveTime; }
-    int headsetcontrolSidetone() const { return m_headsetcontrolSidetone; }
+    int headsetcontrolSidetone() const { return qMax(0, m_headsetcontrolSidetone); }
+    int savedSidetoneLevel() const { return m_headsetcontrolSidetone; }
     int headsetcontrolHeadsetVolume() const { return m_headsetcontrolHeadsetVolume; }
     int headsetcontrolBluetoothCallVolume() const { return m_headsetcontrolBluetoothCallVolume; }
     int headsetcontrolBluetoothWhenPoweredOn() const { return m_headsetcontrolBluetoothWhenPoweredOn; }
@@ -210,6 +213,7 @@ public:
     void setHeadsetcontrolRotateToMute(bool value);
     void setHeadsetcontrolVoicePrompts(bool value);
     void setHeadsetcontrolEqualizers(const QVariantMap& value);
+    void setHeadsetcontrolSidetoneSwitches(const QVariantMap& value);
     void setHeadsetcontrolEqualizerPreset(int value);
     void setHeadsetcontrolInactiveTime(int value);
     void setHeadsetcontrolSidetone(int value);
@@ -288,6 +292,7 @@ signals:
     void headsetcontrolRotateToMuteChanged();
     void headsetcontrolVoicePromptsChanged();
     void headsetcontrolEqualizersChanged();
+    void headsetcontrolSidetoneSwitchesChanged();
     void headsetcontrolEqualizerPresetChanged();
     void headsetcontrolInactiveTimeChanged();
     void headsetcontrolSidetoneChanged();
@@ -371,9 +376,10 @@ private:
     bool m_headsetcontrolRotateToMute;
     bool m_headsetcontrolVoicePrompts;
     QVariantMap m_headsetcontrolEqualizers; // VID:PID:driver name -> custom, preset, bands
+    QVariantMap m_headsetcontrolSidetoneSwitches; // VID:PID:driver name -> sidetone enabled
     int m_headsetcontrolEqualizerPreset;
     int m_headsetcontrolInactiveTime;
-    int m_headsetcontrolSidetone;
+    int m_headsetcontrolSidetone; // -1 until a level has been saved
     int m_headsetcontrolHeadsetVolume; // -1: not set; otherwise hardware volume 0–128
     int m_headsetcontrolBluetoothCallVolume; // -1: not set; only explicit user choices are written
     int m_headsetcontrolBluetoothWhenPoweredOn; // -1: not set; only explicit user choices are written

@@ -499,31 +499,59 @@ ColumnLayout {
                     title: qsTr("Sidetone")
                     description: qsTr("Adjust your voice feedback level")
                     additionalControl: RowLayout {
+                        id: sidetoneControls
+                        readonly property bool binary: HeadsetControlBridge.sidetoneMode === "OnOff"
+                        readonly property var savedSwitch: UserSettings.headsetcontrolSidetoneSwitches[HeadsetControlBridge.activeDeviceKey]
+                        readonly property int currentLevel: HeadsetControlBridge.pendingSidetoneLevel >= 0
+                            ? HeadsetControlBridge.pendingSidetoneLevel
+                            : HeadsetControlBridge.sidetoneLevel >= 0
+                                ? HeadsetControlBridge.sidetoneLevel
+                                : binary && savedSwitch !== undefined
+                                    ? (savedSwitch ? 128 : 0) : UserSettings.headsetcontrolSidetone
                         spacing: 12
+
+                        LabeledSwitch {
+                            visible: sidetoneControls.binary
+                            checked: sidetoneControls.currentLevel > 0
+                            property double pressedGeneration: -1
+                            onPressedChanged: {
+                                if (pressed)
+                                    pressedGeneration = HeadsetControlBridge.sidetoneGeneration
+                            }
+                            onClicked: {
+                                if (visible && pressedGeneration === HeadsetControlBridge.sidetoneGeneration)
+                                    HeadsetControlBridge.setSidetone(checked ? 128 : 0)
+                                checked = Qt.binding(function() { return sidetoneControls.currentLevel > 0 })
+                            }
+                        }
 
                         NFSlider {
                             id: sidetoneSlider
+                            visible: !sidetoneControls.binary
+                            property double pressedGeneration: -1
                             from: 0
                             to: 128
-                            readonly property int currentLevel: HeadsetControlBridge.pendingSidetoneLevel >= 0
-                                ? HeadsetControlBridge.pendingSidetoneLevel
-                                : HeadsetControlBridge.sidetoneLevel >= 0
-                                    ? HeadsetControlBridge.sidetoneLevel : UserSettings.headsetcontrolSidetone
-                            value: currentLevel
+                            value: sidetoneControls.currentLevel
                             Layout.preferredWidth: 180
                             onPressedChanged: {
-                                if (!pressed) {
-                                    HeadsetControlBridge.setSidetone(Math.round(value));
-                                    value = Qt.binding(function() { return sidetoneSlider.currentLevel })
+                                if (pressed) {
+                                    pressedGeneration = HeadsetControlBridge.sidetoneGeneration
+                                } else {
+                                    if (visible && pressedGeneration === HeadsetControlBridge.sidetoneGeneration)
+                                        HeadsetControlBridge.setSidetone(Math.round(value))
+                                    pressedGeneration = -1
+                                    value = Qt.binding(function() { return sidetoneControls.currentLevel })
                                 }
                             }
                             onWheelChanged: {
-                                HeadsetControlBridge.setSidetone(Math.round(value));
-                                value = Qt.binding(function() { return sidetoneSlider.currentLevel })
+                                if (visible)
+                                    HeadsetControlBridge.setSidetone(Math.round(value))
+                                value = Qt.binding(function() { return sidetoneControls.currentLevel })
                             }
                         }
 
                         Label {
+                            visible: !sidetoneControls.binary
                             text: Math.round(sidetoneSlider.value).toString()
                             opacity: 0.7
                         }

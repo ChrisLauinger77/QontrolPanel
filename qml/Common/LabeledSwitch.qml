@@ -5,6 +5,7 @@ Row {
     spacing: 6
 
     property alias checked: controlSwitch.checked
+    readonly property bool pressed: controlSwitch.pressed
     signal clicked()
 
     Label {
