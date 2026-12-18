@@ -1681,18 +1681,34 @@ private slots:
         QCOMPARE(monitor.snapshot().sidetoneLevel, 0);
         key = second;
         monitor.requestRefresh();
+        QSignalSpy adopted(&monitor, &HeadsetControlMonitor::sidetoneAdopted);
         monitor.setSidetone(0, 7, binary);
         QCOMPARE(writes.size(), 7);
         QCOMPARE(monitor.snapshot().sidetoneLevel, 85);
         QVERIFY(!errors.last().at(0).toString().isEmpty());
 
+        key = first;
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 7); // The rejected Off command cannot replay on A.
+        QCOMPARE(adopted.size(), 1);
+        QCOMPARE(adopted.last().at(0).toInt(), 128);
+        QCOMPARE(adopted.last().at(1).toULongLong(), quint64(7));
+        QCOMPARE(adopted.last().at(2).toString(), first);
+
+        key = second;
         mode = Mode::Levels;
         monitor.requestRefresh();
+        adopted.clear();
         monitor.setSidetone(62, 8, original); // Different readable level device.
         QCOMPARE(writes.size(), 7);
         QVERIFY(!errors.last().at(0).toString().isEmpty());
+        monitor.requestRefresh();
+        QCOMPARE(adopted.size(), 1); // B still reports 85 after the late edit.
+        QCOMPARE(adopted.last().at(0).toInt(), 85);
+        QCOMPARE(adopted.last().at(1).toULongLong(), quint64(8));
         key = first;
         monitor.requestRefresh();
+        QCOMPARE(writes.size(), 7);
         monitor.setSidetone(62, 9, original);
         QCOMPARE(writes.size(), 8);
         QCOMPARE(writes.last().at(1).toInt(), 62);
@@ -1701,6 +1717,11 @@ private slots:
         monitor.setSidetone(37, 10, original); // Same key but changed mode.
         QCOMPARE(writes.size(), 8);
         QVERIFY(!errors.last().at(0).toString().isEmpty());
+        mode = Mode::Levels;
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 8); // Restoring the original mode cannot replay 37.
+        QCOMPARE(monitor.snapshot().sidetoneLevel, 85);
+        QCOMPARE(adopted.last().at(1).toULongLong(), quint64(10));
     }
 
     void sidetoneEditDuringDisconnectPrecedesReconnectReading()

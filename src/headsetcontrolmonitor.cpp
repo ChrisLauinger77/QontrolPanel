@@ -153,13 +153,17 @@ void HeadsetControlMonitor::setSidetone(int value, quint64 requestRevision, cons
     m_pendingSidetone = SidetoneEdit{target, level, requestRevision};
     if (activeHeadset()) {
         // A different write-only slider can have restored an older shared level.
-        const bool restore = m_hasSidetoneCapability && switchKey.isEmpty()
-            && m_sidetoneMode != headsetcontrol::SidetoneMode::OnOff
-            && !m_canReadSidetone;
-        if (sidetoneEditTargetsActiveDevice() || restore) {
+        const bool sharedSlider = m_hasSidetoneCapability && switchKey.isEmpty()
+            && m_sidetoneMode != headsetcontrol::SidetoneMode::OnOff;
+        if (sidetoneEditTargetsActiveDevice() || (sharedSlider && !m_canReadSidetone)) {
             m_settingAttempts.remove("sidetone");
             applyPendingSettings();
         } else {
+            // Reject the command permanently. A readable slider can adopt its
+            // next reading even if the late edit only changed the preference.
+            finishSidetoneEdit();
+            if (sharedSlider)
+                m_appliedSettings.remove("sidetone");
             emit operationErrorChanged(tr("Sidetone was saved but could not be applied because the headset or its mode changed."));
         }
     }
@@ -757,8 +761,7 @@ void HeadsetControlMonitor::updateSidetoneFromDevice()
         return;
     }
 
-    // A different readable slider takes ownership of the shared preference,
-    // even if its reading predates delivery of the other device's edit.
+    // A different readable slider takes ownership of the shared preference.
     const bool replacesEdit = m_pendingSidetone && m_pendingSidetone->target.switchKey() == switchKey;
     if (replacesEdit || baseline != m_appliedSettings.value("sidetone", -1).toInt()) {
         if (replacesEdit)
