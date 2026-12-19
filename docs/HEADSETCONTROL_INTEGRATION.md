@@ -283,7 +283,7 @@ After updating:
 
 1. Build QontrolPanel in Release.
 2. Check that `headsetcontrol_lib` still exports the API used by `HeadsetControlMonitor`.
-3. Confirm `hidapi.dll` is still deployed.
+3. With the [project triplet](BUILD.md#install-dependencies), run `./tools/check_hidapi.ps1` after installation to confirm the package neither contains nor imports `hidapi.dll`.
 4. Exercise the HeadsetControl settings pane.
 5. Test at least one real supported headset when changing protocol behavior.
 

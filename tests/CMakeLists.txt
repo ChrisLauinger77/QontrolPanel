@@ -6,6 +6,8 @@ add_test(NAME nightlight_data COMMAND nightlight_tests)
 
 find_package(Python3 3.11 COMPONENTS Interpreter REQUIRED)
 add_test(NAME release_provenance COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_release_provenance.py")
+add_test(NAME hidapi_install COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_hidapi_install.py")
+set_tests_properties(hidapi_install PROPERTIES ENVIRONMENT "CMAKE_COMMAND=${CMAKE_COMMAND}")
 
 find_package(Qt6 QUIET COMPONENTS Core Qml Network Test)
 if(Qt6_FOUND)

@@ -45,10 +45,12 @@ git -C C:\vcpkg checkout --detach (Get-Content cmake/vcpkg-baseline.txt -Raw).Tr
 C:\vcpkg\bootstrap-vcpkg.bat
 ```
 
-Install native packages:
+For a build matching CI and Release, use a fresh build directory and install the native packages from the repository root. The project triplet links hidapi statically and keeps the MSVC runtime dynamic.
 
 ```pwsh
-C:\vcpkg\vcpkg install hidapi:x64-windows getopt-win32:x64-windows
+C:\vcpkg\vcpkg install hidapi:x64-windows getopt-win32:x64-windows `
+  --overlay-triplets="$PWD/cmake/triplets" `
+  --x-install-root="$PWD/build/vcpkg_installed"
 ```
 
 Install Qt with the online installer. Select the MSVC 2022 64-bit kit for a stable Qt 6 release. Keep Qt Creator, CMake, and Ninja enabled.
@@ -58,8 +60,12 @@ Install Qt with the online installer. Select the MSVC 2022 64-bit kit for a stab
 From a Visual Studio 2022 developer shell, Qt Creator, or another environment where Qt and MSVC are available:
 
 ```pwsh
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake `
+  -DVCPKG_TARGET_TRIPLET=x64-windows `
+  -DVCPKG_INSTALLED_DIR="$PWD/build/vcpkg_installed"
 ```
+
+In Qt Creator, set `VCPKG_INSTALLED_DIR` to the same absolute package directory. Local builds using the stock vcpkg `x64-windows` triplet and global installation can omit both vcpkg arguments after the toolchain file. Those builds normally use shared hidapi.
 
 Useful optional arguments:
 
@@ -117,7 +123,11 @@ If running manually, close any already-running QontrolPanel instance first. The 
 cmake --install build --config Release
 ```
 
-The install step copies the executable, Qt runtime dependencies, QML dependencies, translations, and `hidapi.dll` when CMake can find it in the vcpkg installation. Native acrylic and Mica use Windows APIs already provided by the operating system and do not require the Windows App Runtime.
+The install step copies the executable, Qt and QML dependencies, translations and the hidapi license supplied by vcpkg. If a custom hidapi package lacks a `copyright` file beside its CMake config, CMake warns you to include the license separately before redistribution.
+
+For shared hidapi, CMake installs the DLL from `hidapi::winapi` or the standalone `hidapi::hidapi` library target. If the package exposes only an interface target, check whether you need to copy the DLL manually. CI and Release run `./tools/check_hidapi.ps1` after installation to reject a packaged `hidapi.dll` or an executable that imports it. Use a clean install directory when switching linkage because CMake leaves previously installed files in place.
+
+Native acrylic and Mica use Windows APIs already provided by the operating system and do not require the Windows App Runtime.
 
 By default, this project sets:
 
@@ -143,12 +153,7 @@ git submodule update --init --recursive
 
 ### hidapi package not found
 
-Install the vcpkg package and make sure CMake uses the vcpkg toolchain:
-
-```pwsh
-C:\vcpkg\vcpkg install hidapi:x64-windows
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
-```
+Check that the [vcpkg install root](#install-dependencies) matches `VCPKG_INSTALLED_DIR` during [configuration](#configure). Start with a fresh build tree if CMake cached a different package.
 
 ### Qt package not found
 
@@ -191,7 +196,7 @@ Approval creates an annotated tag named after the CMake version at the candidate
 
 ## Reliability tests
 
-Full Windows validation must pass all five suites: `nightlight_data`, `release_provenance`, `tray_menu`, `qt_reliability`, and `settings_ui`. Run them in a signed-in desktop session; the native shortcut checks cannot register hotkeys from a non-interactive SSH session.
+Full Windows validation must pass `nightlight_data`, `release_provenance`, `hidapi_install`, `tray_menu`, `qt_reliability`, and `settings_ui`. Run them in a signed-in desktop session because the native shortcut checks cannot register hotkeys from a non-interactive SSH session.
 
 ```pwsh
 ctest --test-dir build -C Release --output-on-failure --no-tests=error
@@ -205,7 +210,7 @@ cmake --build /tmp/qontrol-tests
 ctest --test-dir /tmp/qontrol-tests --output-on-failure --no-tests=error
 ```
 
-Night Light binary-format and release-provenance tests require C++20 and Python 3.11 or newer. Qt Core/Qml/Network/Test development packages enable the logging, storage, model, cancellation, and worker-lifecycle tests as well. Windows release validation requires those Qt tests. These tests do not exercise real power actions or hardware.
+The portable suites require C++20 and Python 3.11 or newer. They cover Night Light data, release provenance and hidapi installation. The hidapi tests use mock CMake targets to check static and shared packages, missing license files and packages without a Windows-specific target. Qt Core/Qml/Network/Test development packages enable the logging, storage, model, cancellation, and worker-lifecycle tests as well. Windows release validation requires those Qt tests. These tests do not exercise real power actions or hardware.
 
 With Qt Quick and Widgets available, `tray_menu` also tests the tray popup's light/dark palette, opposite app/system themes, returning to Auto, icon tinting and reuse, live action updates, submenu cleanup, and the actual QML tray bindings with value-only service fixtures. It runs offscreen without showing a tray icon or changing user preferences. Windows tray activation, dismissal, keyboard navigation, and placement on monitors with different scaling still require an installed-runtime smoke test.
 

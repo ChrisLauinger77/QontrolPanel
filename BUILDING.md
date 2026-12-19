@@ -47,7 +47,7 @@ Clone the repository with submodules and install the vcpkg packages as described
 ### Compiling the project
 
 Open QtCreator, open project, and load QontrolPanel CMakeLists.txt.  
-In the kit configuration, you can just leave it to default and click on configure project.
+If you followed the [release build instructions](docs/BUILD.md#configure), set `VCPKG_INSTALLED_DIR` in the kit's initial CMake configuration to the absolute path of `build/vcpkg_installed` under the repository root. For a global vcpkg installation, keep the default. Click **Configure Project**.
 
 ![image](.assets/qt_kit.png)
 
