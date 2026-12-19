@@ -866,7 +866,7 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
     <name>HeadsetControlMonitor</name>
     <message>
         <source>Sidetone was saved but could not be applied because the headset or its mode changed.</source>
-        <translation>사이드톤 설정을 저장했지만 헤드셋 또는 모드가 변경되어 적용할 수 없습니다.</translation>
+        <translation>사이드톤이 저장되었지만 헤드셋 또는 모드가 변경되어 적용할 수 없습니다.</translation>
     </message>
 </context>
 <context>
