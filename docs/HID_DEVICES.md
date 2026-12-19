@@ -18,7 +18,7 @@ hidapi
 USB HID headset
 ```
 
-`hidapi` is provided by vcpkg and linked as `hidapi::hidapi`. During install, CMake attempts to copy `hidapi.dll` from the vcpkg installation into the app runtime directory.
+The [project vcpkg triplet](../cmake/triplets/x64-windows.cmake) links `hidapi::hidapi` statically into QontrolPanel. Both official package formats use the same executable. Local builds using the stock vcpkg triplet can still use shared hidapi.
 
 ## Device Support
 
@@ -110,7 +110,7 @@ Use test mode for UI and settings work when a physical supported headset is not 
 
 - Confirm the headset is supported by the vendored HeadsetControl version.
 - Check whether another vendor tool is holding exclusive access.
-- Verify that `hidapi.dll` is available next to the installed executable.
+- Only for shared hidapi builds, verify that `hidapi.dll` is next to the installed executable.
 - Enable debug logging and inspect the HeadsetControl category messages.
 
 ### Capability missing

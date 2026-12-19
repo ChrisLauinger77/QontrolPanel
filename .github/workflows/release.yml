@@ -154,6 +154,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Reliability tests failed" }
           cmake --install build --config Release
           if ($LASTEXITCODE -ne 0) { throw "Install failed" }
+          ./tools/check_hidapi.ps1
           git diff --exit-code -- dependencies/headsetcontrol i18n
           if ($LASTEXITCODE -ne 0) { throw "Build changed dependency or translation sources" }
       - name: Print test reports

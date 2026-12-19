@@ -45,10 +45,12 @@ git -C C:\vcpkg checkout --detach (Get-Content cmake/vcpkg-baseline.txt -Raw).Tr
 C:\vcpkg\bootstrap-vcpkg.bat
 ```
 
-Install native packages:
+For a build matching CI and Release, use a fresh build directory and install the native packages from the repository root. The project triplet links hidapi statically and keeps the MSVC runtime dynamic.
 
 ```pwsh
-C:\vcpkg\vcpkg install hidapi:x64-windows getopt-win32:x64-windows
+C:\vcpkg\vcpkg install hidapi:x64-windows getopt-win32:x64-windows `
+  --overlay-triplets="$PWD/cmake/triplets" `
+  --x-install-root="$PWD/build/vcpkg_installed"
 ```
 
 Install Qt with the online installer. Select the MSVC 2022 64-bit kit for a stable Qt 6 release. Keep Qt Creator, CMake, and Ninja enabled.
@@ -58,8 +60,12 @@ Install Qt with the online installer. Select the MSVC 2022 64-bit kit for a stab
 From a Visual Studio 2022 developer shell, Qt Creator, or another environment where Qt and MSVC are available:
 
 ```pwsh
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake `
+  -DVCPKG_TARGET_TRIPLET=x64-windows `
+  -DVCPKG_INSTALLED_DIR="$PWD/build/vcpkg_installed"
 ```
+
+In Qt Creator, set `VCPKG_INSTALLED_DIR` to the same absolute package directory. Local builds using the stock vcpkg `x64-windows` triplet and global installation can omit both vcpkg arguments after the toolchain file. Those builds normally use shared hidapi.
 
 Useful optional arguments:
 
@@ -117,7 +123,9 @@ If running manually, close any already-running QontrolPanel instance first. The 
 cmake --install build --config Release
 ```
 
-The install step copies the executable, Qt runtime dependencies, QML dependencies, translations, and `hidapi.dll` when CMake can find it in the vcpkg installation. Native acrylic and Mica use Windows APIs already provided by the operating system and do not require the Windows App Runtime.
+The install step copies the executable, Qt and QML dependencies, translations and hidapi license. Only builds linked to shared hidapi install its DLL. CI and Release run `./tools/check_hidapi.ps1` after installation to reject a packaged `hidapi.dll` or an executable that imports it. Use a clean install directory when switching linkage because CMake leaves previously installed files in place.
+
+Native acrylic and Mica use Windows APIs already provided by the operating system and do not require the Windows App Runtime.
 
 By default, this project sets:
 
@@ -143,12 +151,7 @@ git submodule update --init --recursive
 
 ### hidapi package not found
 
-Install the vcpkg package and make sure CMake uses the vcpkg toolchain:
-
-```pwsh
-C:\vcpkg\vcpkg install hidapi:x64-windows
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
-```
+Check that the [vcpkg install root](#install-dependencies) matches `VCPKG_INSTALLED_DIR` during [configuration](#configure). Start with a fresh build tree if CMake cached a different package.
 
 ### Qt package not found
 

@@ -59,6 +59,9 @@ set(HEADSETCONTROL_BUILD_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/headsetcontrol-sour
 file(REMOVE_RECURSE "${HEADSETCONTROL_BUILD_SOURCE}")
 file(COPY "${HEADSETCONTROL_SOURCE_DIR}/" DESTINATION "${HEADSETCONTROL_BUILD_SOURCE}"
     PATTERN ".git" EXCLUDE PATTERN "build*" EXCLUDE)
+# HeadsetControl's Findhidapi module otherwise links a raw library path and
+# misses the static target's HID_API_NO_EXPORT_DEFINE usage requirement.
+set(HIDAPI_LIBRARY hidapi::hidapi)
 add_subdirectory("${HEADSETCONTROL_BUILD_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/headsetcontrol" EXCLUDE_FROM_ALL)
 
 if(MSVC AND TARGET headsetcontrol_lib)
@@ -305,21 +308,12 @@ install(TARGETS QontrolPanel
 )
 
 if(WIN32)
-    find_file(HIDAPI_DLL
-        NAMES hidapi.dll
-        PATHS
-            ${VCPKG_INSTALLED_DIR}/x64-windows/bin
-            $ENV{VCPKG_ROOT}/installed/x64-windows/bin
-            C:/vcpkg/installed/x64-windows/bin
-        NO_DEFAULT_PATH
-    )
-
-    if(HIDAPI_DLL)
-        install(FILES ${HIDAPI_DLL} DESTINATION ${CMAKE_INSTALL_BINDIR})
-    else()
-        message(WARNING "hidapi.dll not found - you may need to copy it manually")
+    # Stock vcpkg installations can still use a shared Windows backend.
+    get_target_property(hidapi_type hidapi::winapi TYPE)
+    if(hidapi_type STREQUAL "SHARED_LIBRARY")
+        install(IMPORTED_RUNTIME_ARTIFACTS hidapi::winapi RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     endif()
-
+    install(FILES "${hidapi_DIR}/copyright" DESTINATION licenses/hidapi)
 endif()
 
 qt_generate_deploy_qml_app_script(
