@@ -308,12 +308,7 @@ install(TARGETS QontrolPanel
 )
 
 if(WIN32)
-    # Stock vcpkg installations can still use a shared Windows backend.
-    get_target_property(hidapi_type hidapi::winapi TYPE)
-    if(hidapi_type STREQUAL "SHARED_LIBRARY")
-        install(IMPORTED_RUNTIME_ARTIFACTS hidapi::winapi RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-    endif()
-    install(FILES "${hidapi_DIR}/copyright" DESTINATION licenses/hidapi)
+    include(cmake/install_hidapi.cmake)
 endif()
 
 qt_generate_deploy_qml_app_script(

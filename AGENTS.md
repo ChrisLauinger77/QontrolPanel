@@ -77,7 +77,7 @@ When possible, validate changes with:
 
 - a CMake configure;
 - a Release build;
-- CTest with all five Windows suites passing: `nightlight_data`, `release_provenance`, `tray_menu`, `qt_reliability`, and `settings_ui`;
+- CTest with all Windows suites passing, including `nightlight_data`, `release_provenance`, `hidapi_install`, `tray_menu`, `qt_reliability`, and `settings_ui`;
 - before manually testing the executable, build the `INSTALL` target and run `build/install/bin/QontrolPanel.exe`; the executable in the raw build directory may not have its required runtime files;
 - manual launch from Qt Creator or the installed output;
 - affected settings pane interaction;
@@ -91,7 +91,7 @@ cmake --build /tmp/qontrol-tests
 ctest --test-dir /tmp/qontrol-tests --output-on-failure --no-tests=error
 ```
 
-Without Qt development packages, only the Night Light and provenance suites run locally. Report the tested revision, platform, and actual suites; link the run when using Windows CI. A successful build or CI run does not establish interactive or real-device behavior. Use the validation matrix in `docs/RELIABILITY.md` for affected native features.
+Without Qt development packages, the Night Light, provenance and hidapi installation suites run locally. Report the tested revision, platform, and actual suites. Link the run when using Windows CI. A successful build or CI run does not establish interactive or real-device behavior. Use the validation matrix in `docs/RELIABILITY.md` for affected native features.
 
 For documentation-only changes, spelling, links, and consistency with `CMakeLists.txt` and existing source files are the main checks.
 
