@@ -50,6 +50,14 @@ Translators should have a look [here](TRANSLATIONS.md).
 
 ## Installation / Upgrade
 
+### Windows 11 Smart App Control
+
+The QontrolPanel installer and `QontrolPanel.exe` are currently unsigned. The SignPath Foundation declined the project's application for free open-source signing, and paid signing is outside the project's budget. See [issue #280](https://github.com/ChrisLauinger77/QontrolPanel/issues/280) for details.
+
+Smart App Control can block the installer or prevent QontrolPanel from launching, even after a successful WinGet installation. See [Microsoft's Smart App Control FAQ](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions).
+
+In the 2.11.0 portable release, Smart App Control can also cause a `Bad Image` error (`0xc0e90002`) when QontrolPanel loads `hidapi.dll`. The 2.11.1 release build links hidapi statically and omits that DLL.
+
 ### Winget
 
 #### Install
