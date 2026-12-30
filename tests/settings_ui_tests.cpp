@@ -291,23 +291,29 @@ private slots:
         QVERIFY(selector);
         auto* headset = m_engine->singletonInstance<QObject*>(m_headsetType);
         QVERIFY(headset->setProperty("testProfile", 3));
-        QCOMPARE(selector->property("count").toInt(), 11);
+        QCOMPARE(selector->property("count").toInt(), 12);
         QCOMPARE(selector->property("currentIndex").toInt(), 2);
         QCOMPARE(selector->property("currentValue").toInt(), 3);
         QVERIFY(edit(selector, "currentIndex", 8, "activated"));
+        QCOMPARE(headset->property("testProfile").toInt(), 9);
+        QCOMPARE(selector->property("currentValue").toInt(), 9);
+        QCOMPARE(selector->property("currentText").toString(), QString("9 - Battery only"));
+        QVERIFY(edit(selector, "currentIndex", 9, "activated"));
         QCOMPARE(headset->property("testProfile").toInt(), 10);
         QCOMPARE(selector->property("currentValue").toInt(), 10);
         QCOMPARE(selector->property("currentText").toString(), QString("10 - Limited capabilities"));
         QVERIFY(edit(selector, "currentIndex", 7, "activated"));
         QCOMPARE(headset->property("testProfile").toInt(), 8);
         QCOMPARE(selector->property("currentText").toString(), QString("8 - Charging, level unknown"));
-        // External bridge updates keep the non-consecutive selection in sync.
+        // External bridge updates keep the selection in sync.
         QVERIFY(headset->setProperty("testProfile", 7));
         QCOMPARE(selector->property("currentIndex").toInt(), 6);
-        QVERIFY(headset->setProperty("testProfile", 10));
+        QVERIFY(headset->setProperty("testProfile", 9));
         QCOMPARE(selector->property("currentIndex").toInt(), 8);
+        QVERIFY(headset->setProperty("testProfile", 10));
+        QCOMPARE(selector->property("currentIndex").toInt(), 9);
         for (int profile : {11, 12}) {
-            QVERIFY(edit(selector, "currentIndex", profile - 2, "activated"));
+            QVERIFY(edit(selector, "currentIndex", profile - 1, "activated"));
             QCOMPARE(headset->property("testProfile").toInt(), profile);
             QCOMPARE(selector->property("currentValue").toInt(), profile);
         }

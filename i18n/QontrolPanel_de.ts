@@ -911,6 +911,10 @@ Wenn Sie meine Arbeit unterstützen möchten, freue ich mich über jeden Beitrag
         <translation>8 – Wird geladen, Akkustand unbekannt</translation>
     </message>
     <message>
+        <source>9 - Battery only</source>
+        <translation>9 - Nur Akkustand</translation>
+    </message>
+    <message>
         <source>10 - Limited capabilities</source>
         <translation>10 - Eingeschränkte Funktionen</translation>
     </message>

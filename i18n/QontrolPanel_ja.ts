@@ -911,6 +911,10 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation>8 - 充電中、バッテリー残量が不明</translation>
     </message>
     <message>
+        <source>9 - Battery only</source>
+        <translation>9 - バッテリーのみ</translation>
+    </message>
+    <message>
         <source>10 - Limited capabilities</source>
         <translation>10 - 制限された機能</translation>
     </message>

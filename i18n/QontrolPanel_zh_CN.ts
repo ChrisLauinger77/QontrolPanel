@@ -910,6 +910,10 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation>8 - 正在充电，电量未知</translation>
     </message>
     <message>
+        <source>9 - Battery only</source>
+        <translation>9 - 仅电池</translation>
+    </message>
+    <message>
         <source>10 - Limited capabilities</source>
         <translation>10 - 功能受限</translation>
     </message>

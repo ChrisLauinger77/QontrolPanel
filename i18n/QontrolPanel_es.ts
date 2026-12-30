@@ -999,6 +999,10 @@ Si quieres apoyar mi trabajo, cualquier contribución será muy apreciada.</tran
         <translation>8 - Cargando, nivel desconocido</translation>
     </message>
     <message>
+        <source>9 - Battery only</source>
+        <translation>9 - Solo batería</translation>
+    </message>
+    <message>
         <source>10 - Limited capabilities</source>
         <translation>10 - Funciones limitadas</translation>
     </message>

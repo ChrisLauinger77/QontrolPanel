@@ -912,6 +912,10 @@ Se você quiser apoiar meu trabalho, qualquer contribuição será muito bem-vin
         <translation>8 - Carregando, nível desconhecido</translation>
     </message>
     <message>
+        <source>9 - Battery only</source>
+        <translation>9 - Apenas bateria</translation>
+    </message>
+    <message>
         <source>10 - Limited capabilities</source>
         <translation>10 - Recursos limitados</translation>
     </message>
