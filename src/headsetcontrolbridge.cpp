@@ -31,7 +31,7 @@ namespace
              &UserSettings::setHeadsetcontrolMicVolume, &UserSettings::headsetcontrolMicVolumeChanged},
             {"volumeLimiter", -1, 1, &UserSettings::headsetcontrolVolumeLimiter,
              &UserSettings::setHeadsetcontrolVolumeLimiter, &UserSettings::headsetcontrolVolumeLimiterChanged},
-            {"inactiveTime", 0, 90, &UserSettings::headsetcontrolInactiveTime,
+            {"inactiveTime", 0, UserSettings::kMaxHeadsetcontrolInactiveTime, &UserSettings::headsetcontrolInactiveTime,
              &UserSettings::setHeadsetcontrolInactiveTime, &UserSettings::headsetcontrolInactiveTimeChanged},
             {"micMuteLedBrightness", -1, 3, &UserSettings::headsetcontrolMicMuteLedBrightness,
              &UserSettings::setHeadsetcontrolMicMuteLedBrightness, &UserSettings::headsetcontrolMicMuteLedBrightnessChanged},

@@ -267,13 +267,15 @@ The pinned test device reads back normalized level `77` (native step `15` in the
 
 ## Setting read-back
 
-Microphone volume (0–128), volume limiter (0–1), inactive time (minutes, 0 = never), and mic mute LED brightness (0–3) use one shared path. `readableSettings()` in `headsetcontrolmonitor.cpp` maps each desired-setting key to its capability, and `canRead()` alone decides whether a headset is queried. With the pinned library that is the SteelSeries Arctis Nova 5 for all four, the Nova 5X for microphone volume and limiter, and the synthetic device except in profiles 6 and 10.
+Microphone volume (0–128), volume limiter (0–1), inactive time (0–255 minutes, 0 = never), and mic mute LED brightness (0–3) use one shared path. `readableSettings()` in `headsetcontrolmonitor.cpp` maps each desired-setting key to its capability, and `canRead()` alone decides whether a headset is queried. With the pinned library that is the SteelSeries Arctis Nova 5 for all four, the Nova 5X for microphone volume and limiter, and the synthetic device except in profiles 6 and 10.
 
 Each reachable, readable headset is queried once per poll, before pending edits are applied. A failed read or a value outside the range returned by the library is unknown (`-1`), never zero, and causes no write. The first successful reading and later external changes become the desired value and baseline, and the bridge stores them in `UserSettings` without sending them back.
 
 A readable headset is written only by `editSetting()`, which carries the value, a per-setting revision, and the device key the user was looking at. As with sidetone, an edit survives a disconnect of its own headset, is discarded if another headset has taken over, and is superseded by a reading from another headset. After three failed writes the edit is dropped and the next reading wins. Unrelated settings snapshots omit these four values. Write-only headsets still restore the saved value once per connection, and an acknowledgement never counts as a reading.
 
 The bridge exposes the effective value (`micVolume`, `volumeLimiter`, `inactiveTime`, `micMuteLedBrightness`: pending edit, then reading, then saved choice), the bare reading (`...Level`), and `canRead...`. The pane says so while a readable setting has no reading and shows the saved choice instead. "Not set" cancels an edit; the next reading then replaces it on a readable headset. The tray limiter toggles the effective value.
+
+The inactive-time slider normally goes up to 90 minutes. It expands to show a longer hardware reading, pending edit or saved fallback without shortening the timeout. Individual devices can have narrower limits.
 
 The app reads the noise filter on no headset, although the library can: it stays a write-only preference.
 

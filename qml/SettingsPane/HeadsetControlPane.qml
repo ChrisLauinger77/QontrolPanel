@@ -372,19 +372,23 @@ ColumnLayout {
                         NFSlider {
                             id: inactiveTimeSlider
                             from: 0
-                            to: Math.max(90, HeadsetControlBridge.inactiveTimeLevel)
-                            value: HeadsetControlBridge.inactiveTime
+                            to: Math.max(90, HeadsetControlBridge.inactiveTimeLevel, HeadsetControlBridge.inactiveTime)
+                            value: effectiveTime()
                             Layout.preferredWidth: 180
+
+                            // Re-evaluate the value if Qt updates the slider range after the reading.
+                            function effectiveTime() {
+                                return Math.min(to, HeadsetControlBridge.inactiveTime)
+                            }
+                            function commitTime() {
+                                HeadsetControlBridge.setInactiveTime(Math.round(value))
+                                value = Qt.binding(effectiveTime)
+                            }
                             onPressedChanged: {
-                                if (!pressed) {
-                                    HeadsetControlBridge.setInactiveTime(Math.round(value));
-                                    value = Qt.binding(function() { return HeadsetControlBridge.inactiveTime })
-                                }
+                                if (!pressed)
+                                    commitTime()
                             }
-                            onWheelChanged: {
-                                HeadsetControlBridge.setInactiveTime(Math.round(value));
-                                value = Qt.binding(function() { return HeadsetControlBridge.inactiveTime })
-                            }
+                            onWheelChanged: commitTime()
                         }
 
                         Label {

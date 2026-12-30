@@ -2224,6 +2224,7 @@ private slots:
         QTest::newRow("micVolume") << QString("micVolume") << int(CAP_MICROPHONE_VOLUME) << 128 << 72 << 0 << 100;
         QTest::newRow("volumeLimiter") << QString("volumeLimiter") << int(CAP_VOLUME_LIMITER) << 1 << 1 << 0 << 1;
         QTest::newRow("inactiveTime") << QString("inactiveTime") << int(CAP_INACTIVE_TIME) << 255 << 30 << 0 << 45;
+        QTest::newRow("inactiveTimeExtended") << QString("inactiveTime") << int(CAP_INACTIVE_TIME) << 255 << 30 << 120 << 119;
         QTest::newRow("micMuteLedBrightness") << QString("micMuteLedBrightness")
             << int(CAP_MICROPHONE_MUTE_LED_BRIGHTNESS) << 3 << 1 << 0 << 3;
     }
@@ -2678,6 +2679,8 @@ private slots:
         QTest::newRow("micVolume") << QByteArray("MicVolume") << 72 << 100;
         QTest::newRow("volumeLimiter") << QByteArray("VolumeLimiter") << 1 << 0;
         QTest::newRow("inactiveTime") << QByteArray("InactiveTime") << 30 << 45;
+        QTest::newRow("inactiveTimeExtended") << QByteArray("InactiveTime") << 120 << 119;
+        QTest::newRow("inactiveTimeMaximum") << QByteArray("InactiveTime") << 255 << 254;
         QTest::newRow("micMuteLedBrightness") << QByteArray("MicMuteLedBrightness") << 1 << 3;
     }
 

@@ -200,6 +200,7 @@ private slots:
         settings.setValue("chatMixEnabled", false);
         settings.setValue("mediaOverlayPosition", 8);
         settings.setValue("headsetcontrolLightColor", "#12345678");
+        settings.setValue("headsetcontrolInactiveTime", 255);
         settings.sync();
         QCOMPARE(settings.status(), QSettings::NoError);
         QVERIFY(!settings.contains("panelAnimationsEnabled"));
@@ -222,6 +223,7 @@ private slots:
         QCOMPARE(UserSettings::instance()->headsetcontrolAncStartupMode(), -1);
         QCOMPARE(UserSettings::instance()->headsetcontrolAncButtonModes(), -1);
         QCOMPARE(UserSettings::instance()->headsetcontrolLightColor(), QString("#ffffff"));
+        QCOMPARE(UserSettings::instance()->headsetcontrolInactiveTime(), 255);
         qmlRegisterSingletonType<UserSettings>(Module, 1, 0, "UserSettings", UserSettings::create);
         for (const auto* name : {"Card", "CustomScrollView", "CustomComboBox", "LabeledSwitch", "NFSlider"})
             qmlRegisterType(sourceUrl("qml/Common/" + QString::fromLatin1(name) + ".qml"), Module, 1, 0, name);
@@ -603,6 +605,8 @@ private slots:
             << QByteArray("activated") << 1 << 0 << 1 << 0;
         QTest::newRow("inactiveTime") << QString("Inactive time (minutes)") << QByteArray("InactiveTime") << QByteArray("value")
             << QByteArray("wheelChanged") << 0 << 60 << 30 << 45;
+        QTest::newRow("inactiveTimeExtended") << QString("Inactive time (minutes)") << QByteArray("InactiveTime") << QByteArray("value")
+            << QByteArray("wheelChanged") << 0 << 255 << 120 << 119;
         QTest::newRow("micMuteLedBrightness") << QString("Mic mute LED brightness") << QByteArray("MicMuteLedBrightness")
             << QByteArray("currentIndex") << QByteArray("activated") << 1 << 3 << 1 << 2;
     }
@@ -639,6 +643,8 @@ private slots:
         QVERIFY(edit(control, property.constData(), edited + offset, signal));
         QCOMPARE(headset->property("settingWriteCount").toInt(), 1);
         QCOMPARE(settings->property(setting.constData()).toInt(), edited);
+        QSettings persisted(m_preferencesPath, QSettings::IniFormat);
+        QCOMPARE(persisted.value(setting.constData()).toInt(), edited);
         QVERIFY(headset->setProperty(level.constData(), reading)); // The binding survives an edit.
         QTRY_COMPARE(shown(), reading);
         QVERIFY(headset->setProperty(level.constData(), -1));

@@ -131,7 +131,7 @@ void UserSettings::initProperties()
     m_headsetcontrolEqualizers = HeadsetEqualizer::stored(
         settings.value("headsetcontrolEqualizers", QVariantMap{})).value_or(QVariantMap{});
     m_headsetcontrolEqualizerPreset = qMax(0, settings.value("headsetcontrolEqualizerPreset", 0).toInt());
-    m_headsetcontrolInactiveTime = qBound(0, settings.value("headsetcontrolInactiveTime", 30).toInt(), 90);
+    m_headsetcontrolInactiveTime = qBound(0, settings.value("headsetcontrolInactiveTime", 30).toInt(), kMaxHeadsetcontrolInactiveTime);
     const auto switches = settings.value("headsetcontrolSidetoneSwitches");
     m_headsetcontrolSidetoneSwitches = validSidetoneSwitches(switches) ? switches.toMap() : QVariantMap{};
     // Older versions never persisted the unchanged default, but restored it on every connection.
@@ -576,8 +576,7 @@ void UserSettings::setHeadsetcontrolEqualizerPreset(int value)
 
 void UserSettings::setHeadsetcontrolInactiveTime(int value)
 {
-    value = qBound(0, value, 90);
-    value = qBound(0, value, 128);
+    value = qBound(0, value, kMaxHeadsetcontrolInactiveTime);
 
     if (m_headsetcontrolInactiveTime != value) {
         if (!saveValue("headsetcontrolInactiveTime", value))

@@ -93,6 +93,8 @@ public:
     QString lastError() const { return m_lastError; }
     static UserSettings* instance();
 
+    static constexpr int kMaxHeadsetcontrolInactiveTime = 255; // HeadsetControl uses uint8_t minutes.
+
     // Getters
     bool enableDeviceManager() const { return m_enableDeviceManager; }
     bool enableApplicationMixer() const { return m_enableApplicationMixer; }
