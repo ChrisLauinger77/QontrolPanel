@@ -3,6 +3,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QJsonObject>
 #include <QVariantMap>
 #include <QJsonDocument>
@@ -29,6 +30,8 @@ struct HeadsetControlDevice {
     int micAttached = -1;   // Last poll: -1 unknown, 0 detached, 1 attached
     int sidetoneLevel = -1; // Normalised 0 - 128, -1 when unknown
     int headsetVolumeLevel = -1; // Normalised hardware volume; -1 without read-back
+    QHash<QString, int> settingLevels; // Last poll, by desired-setting key; unknown values are absent
+    int equalizerPreset = -1; // Last poll: -1 unknown, EQUALIZER_PRESET_CUSTOM or a preset index
     QStringList capabilities;
 
     HeadsetControlDevice() : batteryLevel(-1), chatMix(-1) {}
@@ -44,6 +47,15 @@ struct SidetoneTarget
     {
         return mode == headsetcontrol::SidetoneMode::OnOff ? deviceKey : QString{};
     }
+};
+
+// Hardware state of a shared setting that only some headsets can report.
+struct HeadsetSettingReadback
+{
+    bool readable = false;
+    int level = -1; // -1 when unknown or write-only
+    quint64 requestRevision = 0; // Latest processed user edit
+    bool operator==(const HeadsetSettingReadback&) const = default;
 };
 
 struct HeadsetControlState
@@ -82,6 +94,7 @@ struct HeadsetControlState
     quint64 sidetoneRequestRevision = 0;
     int headsetVolumeLevel = -1;
     quint64 headsetVolumeRequestRevision = 0;
+    QHash<QString, HeadsetSettingReadback> settingReadbacks; // By desired-setting key
     QString activeDeviceKey;
     SidetoneTarget sidetoneTarget() const
     {
@@ -91,6 +104,11 @@ struct HeadsetControlState
     HeadsetEqualizer::Layout equalizerLayout;
     QVariantList equalizerPresetCurves;
     QStringList equalizerPresetNames;
+    // Observed hardware state, never the saved selection: -1 when unknown,
+    // EQUALIZER_PRESET_CUSTOM when no selectable preset matches.
+    bool canReadEqualizerPreset = false;
+    int activeEqualizerPreset = -1;
+    quint64 equalizerRequestRevision = 0;
     bool anyDeviceFound = false;
     bool testModeEnabled = false;
     int testProfile = 1;
@@ -106,15 +124,20 @@ public:
     using EqualizerInfoReader = std::function<std::optional<EqualizerInfo>(const headsetcontrol::Headset&)>;
     using DeviceKeyReader = std::function<QString(const headsetcontrol::Headset&)>;
     using SidetoneModeReader = std::function<headsetcontrol::SidetoneMode(const headsetcontrol::Headset&)>;
+    using SettingReader = std::function<headsetcontrol::Result<int>(headsetcontrol::Headset&, capabilities)>;
     explicit HeadsetControlMonitor(QObject *parent = nullptr, HeadsetDiscovery discover = headsetcontrol::discover,
         EqualizerInfoReader readEqualizerInfo = [](const headsetcontrol::Headset& headset) { return headset.getEqualizerInfo(); },
         SidetoneModeReader readSidetoneMode = &headsetcontrol::Headset::getSidetoneMode,
-        DeviceKeyReader readDeviceKey = activeHeadsetSettingsKey);
+        DeviceKeyReader readDeviceKey = activeHeadsetSettingsKey,
+        SettingReader readSetting = readHardwareSetting);
     ~HeadsetControlMonitor();
 
     bool isMonitoring() const;
     HeadsetControlState snapshot() const;
     void setSidetone(int value, quint64 requestRevision, const SidetoneTarget& target);
+    // Explicit user edits. Readable headsets are written only through these.
+    void editSetting(const QString& key, int value, quint64 requestRevision, const QString& deviceKey);
+    void editEqualizer(const QVariantMap& entry, quint64 requestRevision, const QString& deviceKey);
     QList<HeadsetControlDevice> getCachedDevices() const { return m_cachedDevices; }
 
     bool hasSidetoneCapability() const { return m_hasSidetoneCapability; }
@@ -162,7 +185,6 @@ public slots:
     void setVoicePrompts(bool enabled);
     void setEqualizerPreset(int preset);
     void setHeadsetVolume(int value, quint64 requestRevision = 0);
-    void setInactiveTime(int value);
     void setFetchInterval(int intervalMs);
     void setTestModeEnabled(bool enabled);
     void setTestProfile(int profile);
@@ -188,6 +210,7 @@ signals:
     void sidetoneAdopted(int value, quint64 requestRevision, const QString& switchKey);
     void headsetVolumeLevelChanged();
     void headsetVolumeAdopted(int value, quint64 requestRevision);
+    void settingAdopted(const QString& key, int value, quint64 requestRevision);
     void equalizerPresetNamesChanged();
     void anyDeviceFoundChanged();
     void testModeEnabledChanged();
@@ -211,6 +234,7 @@ private:
     void finishSidetoneEdit();
     void rememberSidetone(int value, const QString& switchKey);
     void updateHeadsetVolumeFromDevice();
+    void updateSettingsFromDevice();
     void applyPendingSettings();
     void updateEqualizerInfo();
     void clearDeviceState();
@@ -219,6 +243,8 @@ private:
     QMap<QString, int> m_settingAttempts;
     headsetcontrol::Headset* activeHeadset();
     static QString activeHeadsetSettingsKey(const headsetcontrol::Headset& headset);
+    static headsetcontrol::Result<int> readHardwareSetting(headsetcontrol::Headset& headset, capabilities capability);
+    bool acceptsEditFor(const QString& deviceKey);
     QString batteryStatusToString(battery_status status) const;
     QString batteryStatusFromError(const headsetcontrol::DeviceError& error) const;
     QStringList getCapabilityList(const headsetcontrol::Headset& headset) const;
@@ -227,6 +253,7 @@ private:
     EqualizerInfoReader m_readEqualizerInfo;
     SidetoneModeReader m_readSidetoneMode;
     DeviceKeyReader m_readDeviceKey;
+    SettingReader m_readSetting;
     QTimer* m_fetchTimer;
     QList<HeadsetControlDevice> m_cachedDevices;
     std::vector<headsetcontrol::Headset> m_headsets;
@@ -276,6 +303,16 @@ private:
     int m_headsetVolumeLevel = -1;
     bool m_headsetVolumeWriteRequested = false;
     quint64 m_headsetVolumeRequestRevision = 0;
+    QHash<QString, HeadsetSettingReadback> m_settingReadbacks;
+    QHash<QString, QString> m_settingEdits; // Setting key -> device key of its unfinished edit
+    bool m_canReadEqualizerPreset = false;
+    int m_activeEqualizerPreset = -1;
+    struct EqualizerEdit {
+        QString deviceKey;
+        QVariantMap entry;
+    };
+    std::optional<EqualizerEdit> m_equalizerEdit;
+    quint64 m_equalizerRequestRevision = 0;
     bool m_hasEqualizerCapability = false;
     HeadsetEqualizer::Layout m_equalizerLayout;
     bool m_currentEqualizerLayoutReady = false;

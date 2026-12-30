@@ -102,6 +102,8 @@ QML should use the bridge rather than holding a monitor pointer directly.
 - `micAttached`
 - `sidetoneLevel`
 - `headsetVolumeLevel`
+- `settingLevels` (last readings of the shared settings listed under [Setting read-back](#setting-read-back); unknown values are absent)
+- `equalizerPreset` (last reading: `-1` unknown, `EQUALIZER_PRESET_CUSTOM`, or a preset index)
 - `capabilities`
 
 It represents app-facing data and should not grow protocol-specific behavior.
@@ -138,7 +140,7 @@ Relevant settings live in `UserSettings`:
 - `headsetcontrolLowBatteryThreshold`
 - `enableNotifications`
 
-Microphone volume, microphone noise filter, volume limiter, mic mute LED brightness, Bluetooth at power-on, and Bluetooth call volume are write-only preferences. They default to `-1` ("Not set") and are omitted from hardware writes until the user chooses a value. On/off preferences use `0` for off and `1` for on; the first tray toggle from "Not set" explicitly selects on. Choosing "Not set" again stops future restoration without changing the headset's current value. The UI displays saved desired values because these preferences cannot be read back.
+Microphone noise filter, Bluetooth at power-on, and Bluetooth call volume are write-only preferences. Microphone volume, volume limiter, inactive time, and mic mute LED brightness are readable on some headsets and write-only on the rest; see [Setting read-back](#setting-read-back). Except for inactive time, which defaults to 30 minutes, they default to `-1` ("Not set") and are omitted from hardware writes until the user chooses a value. On/off preferences use `0` for off and `1` for on; the first tray toggle from "Not set" explicitly selects on. Choosing "Not set" again stops future restoration without changing the headset's current value. Where a preference cannot be read back, the UI displays the saved desired value.
 
 Light color uses the set-only `CAP_LIGHT_COLOR` capability and applies to every LED zone. The swatch shows the saved desired color, not a hardware reading. Loading or setting it accepts only `#` followed by six hex digits and normalizes to lowercase; malformed persisted values fall back to white. Black (`#000000`) is valid and some devices may treat it as off.
 
@@ -163,7 +165,7 @@ qml/SettingsPane/HeadsetControlPane.qml
 UI controls should bind to capability properties so unsupported headset functions do not appear as broken controls. Prefer this pattern:
 
 1. Read support from `HeadsetControlBridge.has...Capability`.
-2. Read the saved value from `UserSettings`.
+2. Read the saved value from `UserSettings`, or the bridge's effective value for a setting with read-back.
 3. On user interaction, call the bridge setter, which persists the desired value. The bridge also observes settings changes made elsewhere.
 4. Let bridge signals refresh UI state after polling.
 
@@ -175,7 +177,15 @@ UI controls should bind to capability properties so unsupported headset function
 
 Turning custom mode on restores the saved curve, or starts from the selected preset's curve when available, or the reported baseline. **Start from preset** copies a supplied preset curve and activates custom mode in one saved change. Selecting a normal preset deactivates custom mode while retaining its curve. Per-device mode, preset and curve changes persist atomically through one settings value; rejected saves retain the accepted UI state and do not enqueue hardware writes.
 
-The bridge exposes band values as a Qt list model and sends the entire copied settings map to the monitor. The monitor selects the entry for its own active device, clamps finite values to the layout's range and step, rejects a mismatched band count, and uses the existing desired-settings acknowledgement and bounded retry path. Presets and custom curves are mutually exclusive; an acknowledged curve is not replayed by polling or unrelated setting changes. Reconnecting restores the active selection once. No current-curve read-back is available: the editor shows saved desired values.
+The bridge exposes band values as a Qt list model and sends the entire copied settings map to the monitor. The monitor selects the entry for its own active device, clamps finite values to the layout's range and step, rejects a mismatched band count, and uses the existing desired-settings acknowledgement and bounded retry path. Presets and custom curves are mutually exclusive; an acknowledged curve is not replayed by polling or unrelated setting changes. On a headset without preset read-back, reconnecting restores the active selection once. No headset reports its current band values: the editor shows saved desired values.
+
+### Active preset read-back
+
+`canRead(CAP_EQUALIZER_PRESET)` gates one `getEqualizerPreset()` call per poll on reachable headsets. The monitor publishes the result as `activeEqualizerPreset`, separate from the saved entries: `-1` is unknown, `EQUALIZER_PRESET_CUSTOM` (`0xFF`) is a successful reading of a curve that matches no selectable preset, and other values are preset indexes. A reading is never adopted into `headsetcontrolEqualizers` or `headsetcontrolEqualizerPreset`, and never supplies band values.
+
+These headsets keep whatever is active. Connecting, polling, and settings snapshots do not restore a saved preset or curve, and do not run the layout bootstrap. Only an explicit edit writes: the bridge saves the entry and then sends `editEqualizer()` with a copy of the entry, the device key, and a revision. Selecting the already saved entry again still writes, because the hardware may differ. Edits for another headset are discarded, an edit made just before a disconnect waits for the same headset, and three failed writes drop the edit so that polling cannot replay it. Releasing an unmoved band slider is not an edit.
+
+The bridge's `equalizerPreset` is the reported index on these headsets, or `-1` for a custom curve or an unknown preset; it remains the saved selection elsewhere. `customEqualizerReported` distinguishes the two `-1` cases, shown as "Custom" and "Unknown" in the preset selector. A reported index without a known preset also counts as custom. The custom-curve switch is on when the saved entry selects the curve and the headset does not report a different preset. A saved curve equal to a preset reads back as that preset, so the switch stays on in that case. The app cannot tell whether a reported custom curve is still the one it wrote, so the pane states that the bands show the saved curve.
 
 Metadata getters run on the monitor thread and perform no HID reads. After a preset command, the monitor immediately refreshes `getEqualizerInfo()` on that same `Headset` instance. This exposes the PRO X 2 layout as soon as its equalizer backend has been initialized. A saved custom curve with an initially unknown layout first uses its saved preset to initialize that backend, then applies the validated curve. Validated layout metadata is retained across same-device rediscovery so preset mode keeps the editor available. A replacement handle is initialized only when a pending curve needs writing; ordinary polls issue no extra EQ commands. A successful bootstrap invalidates the previous curve acknowledgement and restores the pending custom curve. The synthetic test device reports ten bands from -12 to 12 in steps of 0.5; reliability tests cover the layout, storage, clamping, mode changes, single-write acknowledgement, retry exhaustion and reconnect restoration.
 
@@ -209,7 +219,7 @@ Battery level uses `-1` when unavailable. The cache, snapshot, and bridge also c
 
 `HeadsetBattery.formatTime()` is shared by the tray tooltip and settings battery label. Charging uses only time to full; available/discharging uses only time to empty. Unknown estimates and other battery states produce no text. Values below 60 minutes use minutes, and longer values round to the nearest whole hour, for example "about 1 h to full" or "about 5 h left". These are the last device estimates, refreshed at the existing fetch rate.
 
-The pinned test device's profile 2 reports 50% charging with 60 minutes to full. Selectable profiles 6 and 7 report 720 and 72 minutes to empty. Upstream profile 0 additionally reports 302 minutes to empty, but QontrolPanel's profile selector supports 1–8 and 10 (default 3). Profile 8 reports charging with level `-1` and no estimates, as some HyperX and Sony headsets do while charging. Profile 10 exposes only sidetone, lights and battery, with no sidetone or headset-volume read-back; profile 9 remains reserved and unavailable. Profile 3 omits both estimates; profiles 1, 4, and 5 fail the battery query.
+The pinned test device's profile 2 reports 50% charging with 60 minutes to full. Selectable profiles 6 and 7 report 720 and 72 minutes to empty. Upstream profile 0 additionally reports 302 minutes to empty, but QontrolPanel's profile selector supports 1–8 and 10–12 (default 3). Profile 8 reports charging with level `-1` and no estimates, as some HyperX and Sony headsets do while charging. Profile 10 exposes only sidetone, lights and battery, with no read-back; profile 9 remains reserved and unavailable. Profile 11 reports a custom equalizer curve and profile 12 reports an inactive time of 0 (never). Profile 3 omits both estimates; profiles 1, 4, and 5 fail the battery query.
 
 `HeadsetBattery.formatLevel()` formats the level for the tray tooltip and settings battery label. An unknown level is never shown as `-1%`: charging shows "Charging" and other states show "Battery level unknown". The bridge's `batteryIcon` shows only the charging symbol while charging without a level.
 
@@ -254,6 +264,20 @@ Readable, reachable devices are queried once per existing poll, before pending w
 Write-only devices restore only a saved explicit level. Successful write acknowledgements do not populate read-back state; the slider shows the saved choice and labels read-back as unavailable. "Not set" stops restoration without changing hardware. Readable devices can subsequently adopt their actual level again. The slider uses the result's normalized `volume`, not its native `device_volume` steps; readable acknowledgements honor the normalized level returned by the library.
 
 The pinned test device reads back normalized level `77` (native step `15` in the `0–21` range). A slider write succeeds, and the next fetch returns to `77`, simulating a hardware wheel change. Profile 6 accepts writes while reporting no read-back; profile 1 exercises failed writes, retry limits, and recovery. Tests filter discovery to the synthetic device before querying or writing. Real ASTRO hardware and installed-app interaction still require manual validation.
+
+## Setting read-back
+
+Microphone volume (0–128), volume limiter (0–1), inactive time (minutes, 0 = never), and mic mute LED brightness (0–3) use one shared path. `readableSettings()` in `headsetcontrolmonitor.cpp` maps each desired-setting key to its capability, and `canRead()` alone decides whether a headset is queried. With the pinned library that is the SteelSeries Arctis Nova 5 for all four, the Nova 5X for microphone volume and limiter, and the synthetic device except in profiles 6 and 10.
+
+Each reachable, readable headset is queried once per poll, before pending edits are applied. A failed read or a value outside the range returned by the library is unknown (`-1`), never zero, and causes no write. The first successful reading and later external changes become the desired value and baseline, and the bridge stores them in `UserSettings` without sending them back.
+
+A readable headset is written only by `editSetting()`, which carries the value, a per-setting revision, and the device key the user was looking at. As with sidetone, an edit survives a disconnect of its own headset, is discarded if another headset has taken over, and is superseded by a reading from another headset. After three failed writes the edit is dropped and the next reading wins. Unrelated settings snapshots omit these four values. Write-only headsets still restore the saved value once per connection, and an acknowledgement never counts as a reading.
+
+The bridge exposes the effective value (`micVolume`, `volumeLimiter`, `inactiveTime`, `micMuteLedBrightness`: pending edit, then reading, then saved choice), the bare reading (`...Level`), and `canRead...`. The pane says so while a readable setting has no reading and shows the saved choice instead. "Not set" cancels an edit; the next reading then replaces it on a readable headset. The tray limiter toggles the effective value.
+
+The app reads the noise filter on no headset, although the library can: it stays a write-only preference.
+
+Reliability tests inject readings, failures, and device keys into the synthetic device, and count successful writes. The readings, writes, and saved state on real Nova 5/5X, Audeze Maxwell 2, and ATK Neptune hardware require manual validation.
 
 ## Error Handling
 

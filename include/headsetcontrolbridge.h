@@ -50,6 +50,20 @@ class HeadsetControlBridge : public QObject
     Q_PROPERTY(int pendingSidetoneLevel READ pendingSidetoneLevel NOTIFY pendingSidetoneLevelChanged)
     Q_PROPERTY(int headsetVolumeLevel READ headsetVolumeLevel NOTIFY headsetVolumeLevelChanged)
     Q_PROPERTY(int pendingHeadsetVolumeLevel READ pendingHeadsetVolumeLevel NOTIFY pendingHeadsetVolumeLevelChanged)
+    // Pending edit, then the last hardware reading, then the saved choice. The *Level
+    // properties hold only the reading: -1 when unknown or not readable.
+    Q_PROPERTY(int micVolume READ micVolume NOTIFY settingReadbacksChanged)
+    Q_PROPERTY(int micVolumeLevel READ micVolumeLevel NOTIFY settingReadbacksChanged)
+    Q_PROPERTY(bool canReadMicVolume READ canReadMicVolume NOTIFY settingReadbacksChanged)
+    Q_PROPERTY(int volumeLimiter READ volumeLimiter NOTIFY settingReadbacksChanged)
+    Q_PROPERTY(int volumeLimiterLevel READ volumeLimiterLevel NOTIFY settingReadbacksChanged)
+    Q_PROPERTY(bool canReadVolumeLimiter READ canReadVolumeLimiter NOTIFY settingReadbacksChanged)
+    Q_PROPERTY(int inactiveTime READ inactiveTime NOTIFY settingReadbacksChanged)
+    Q_PROPERTY(int inactiveTimeLevel READ inactiveTimeLevel NOTIFY settingReadbacksChanged)
+    Q_PROPERTY(bool canReadInactiveTime READ canReadInactiveTime NOTIFY settingReadbacksChanged)
+    Q_PROPERTY(int micMuteLedBrightness READ micMuteLedBrightness NOTIFY settingReadbacksChanged)
+    Q_PROPERTY(int micMuteLedBrightnessLevel READ micMuteLedBrightnessLevel NOTIFY settingReadbacksChanged)
+    Q_PROPERTY(bool canReadMicMuteLedBrightness READ canReadMicMuteLedBrightness NOTIFY settingReadbacksChanged)
     Q_PROPERTY(bool hasEqualizerCapability READ hasEqualizerCapability NOTIFY equalizerChanged)
     Q_PROPERTY(QString activeDeviceKey READ activeDeviceKey NOTIFY equalizerChanged)
     Q_PROPERTY(int equalizerBandCount READ equalizerBandCount NOTIFY equalizerChanged)
@@ -58,7 +72,11 @@ class HeadsetControlBridge : public QObject
     Q_PROPERTY(double equalizerStep READ equalizerStep NOTIFY equalizerChanged)
     Q_PROPERTY(bool hasEqualizerPresetCurves READ hasEqualizerPresetCurves NOTIFY equalizerChanged)
     Q_PROPERTY(bool customEqualizerEnabled READ customEqualizerEnabled NOTIFY equalizerChanged)
+    // The active preset on headsets that report it, otherwise the saved selection.
+    // -1 when the headset reports a custom curve or has not reported a preset yet.
     Q_PROPERTY(int equalizerPreset READ equalizerPreset NOTIFY equalizerChanged)
+    Q_PROPERTY(bool canReadEqualizerPreset READ canReadEqualizerPreset NOTIFY equalizerChanged)
+    Q_PROPERTY(bool customEqualizerReported READ customEqualizerReported NOTIFY equalizerChanged)
     Q_PROPERTY(QAbstractItemModel* equalizerBands READ equalizerBands CONSTANT)
     Q_PROPERTY(QStringList equalizerPresetNames READ equalizerPresetNames NOTIFY equalizerPresetNamesChanged)
     Q_PROPERTY(bool anyDeviceFound READ anyDeviceFound NOTIFY anyDeviceFoundChanged)
@@ -137,6 +155,18 @@ public:
     int pendingSidetoneLevel() const { return m_pendingSidetoneLevel; }
     int headsetVolumeLevel() const;
     int pendingHeadsetVolumeLevel() const { return m_pendingHeadsetVolumeLevel; }
+    int micVolume() const { return settingValue("micVolume"); }
+    int micVolumeLevel() const { return readback("micVolume").level; }
+    bool canReadMicVolume() const { return readback("micVolume").readable; }
+    int volumeLimiter() const { return settingValue("volumeLimiter"); }
+    int volumeLimiterLevel() const { return readback("volumeLimiter").level; }
+    bool canReadVolumeLimiter() const { return readback("volumeLimiter").readable; }
+    int inactiveTime() const { return settingValue("inactiveTime"); }
+    int inactiveTimeLevel() const { return readback("inactiveTime").level; }
+    bool canReadInactiveTime() const { return readback("inactiveTime").readable; }
+    int micMuteLedBrightness() const { return settingValue("micMuteLedBrightness"); }
+    int micMuteLedBrightnessLevel() const { return readback("micMuteLedBrightness").level; }
+    bool canReadMicMuteLedBrightness() const { return readback("micMuteLedBrightness").readable; }
     bool hasEqualizerCapability() const { return m_cachedState.hasEqualizerCapability; }
     QString activeDeviceKey() const { return m_cachedState.activeDeviceKey; }
     int equalizerBandCount() const { return m_cachedState.equalizerLayout.count; }
@@ -146,6 +176,8 @@ public:
     bool hasEqualizerPresetCurves() const;
     bool customEqualizerEnabled() const;
     int equalizerPreset() const;
+    bool canReadEqualizerPreset() const { return m_cachedState.canReadEqualizerPreset; }
+    bool customEqualizerReported() const;
     QAbstractItemModel* equalizerBands() { return &m_equalizerBands; }
     QStringList equalizerPresetNames() const;
     bool anyDeviceFound() const;
@@ -169,6 +201,7 @@ signals:
     void pendingSidetoneLevelChanged();
     void headsetVolumeLevelChanged();
     void pendingHeadsetVolumeLevelChanged();
+    void settingReadbacksChanged();
     void equalizerPresetNamesChanged();
     void equalizerChanged();
     void anyDeviceFoundChanged();
@@ -181,6 +214,7 @@ signals:
 private slots:
     void applyState(const HeadsetControlState& state);
     void adoptSidetone(int value, quint64 revision, const QString& switchKey);
+    void adoptSetting(const QString& key, int value, quint64 revision);
 
 private:
     static HeadsetControlBridge* m_instance;
@@ -194,6 +228,10 @@ private:
     HeadsetEqualizerModel m_equalizerBands;
     void requestSidetone(int value);
     void requestHeadsetVolume(int value);
+    HeadsetSettingReadback readback(const QString& key) const { return m_cachedState.settingReadbacks.value(key); }
+    int settingValue(const QString& key) const;
+    void editSetting(const QString& key, int value);
+    void requestSetting(const QString& key, int value);
     QThread* m_thread = nullptr;
     HeadsetControlMonitor* m_monitor = nullptr;
     void updateLowBatteryNotificationState();
@@ -206,6 +244,11 @@ private:
     bool m_adoptingHeadsetVolume = false;
     quint64 m_headsetVolumeRequestRevision = 0;
     int m_pendingHeadsetVolumeLevel = -1;
+    bool m_adoptingSetting = false;
+    QHash<QString, quint64> m_settingRequestRevisions;
+    QHash<QString, int> m_pendingSettings; // Requested values until the monitor has processed them
+    bool m_equalizerEditPending = false;
+    quint64 m_equalizerRequestRevision = 0;
     HeadsetControlState m_cachedState;
     QString m_lastError;
 };

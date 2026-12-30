@@ -1069,6 +1069,18 @@ Możesz ją włączyć w zakładce Komponenty.</translation>
         <translation>10 - Ograniczone funkcje</translation>
     </message>
     <message>
+        <source>11 - Custom equalizer curve</source>
+        <translation>11 - Niestandardowa krzywa korektora</translation>
+    </message>
+    <message>
+        <source>12 - Inactive time disabled</source>
+        <translation>12 - Czas bezczynności wyłączony</translation>
+    </message>
+    <message>
+        <source>No device reading yet; showing your saved choice</source>
+        <translation>Brak odczytu z urządzenia; wyświetlany jest zapisany wybór</translation>
+    </message>
+    <message>
         <source>HeadsetControl Test device</source>
         <translation>Urządzenie testowe HeadsetControl</translation>
     </message>
@@ -1077,8 +1089,24 @@ Możesz ją włączyć w zakładce Komponenty.</translation>
         <translation>Wybór ustawienia wstępnego wyłącza stosowanie niestandardowej krzywej. Krzywa zostaje zachowana.</translation>
     </message>
     <message>
+        <source>The headset uses a custom curve that was not set here. Selecting a preset replaces it.</source>
+        <translation>Zestaw słuchawkowy używa niestandardowej krzywej, która nie została ustawiona tutaj. Wybór ustawienia wstępnego ją zastąpi.</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Niestandardowa</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Nieznany</translation>
+    </message>
+    <message>
         <source>Custom equalizer</source>
         <translation>Niestandardowy korektor</translation>
+    </message>
+    <message>
+        <source>Apply your saved curve. The bands show this curve; the headset cannot report its own.</source>
+        <translation>Zastosuj zapisaną krzywą. Pasma pokazują tę krzywą; zestaw słuchawkowy nie może zgłosić własnej.</translation>
     </message>
     <message>
         <source>Save and restore a custom curve for this headset.</source>
@@ -1725,6 +1753,10 @@ Możesz ją włączyć w zakładce Komponenty.</translation>
     <message>
         <source>Equalizer Preset</source>
         <translation>Predefiniowane Korektora</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Niestandardowa</translation>
     </message>
     <message>
         <source>Noise cancelling</source>

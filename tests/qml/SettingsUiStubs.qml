@@ -64,6 +64,51 @@ QtObject {
             }
         }
     }
+    property int settingWriteCount: 0
+    property bool canReadMicVolume: false
+    property int micVolumeLevel: -1
+    readonly property int micVolume: micVolumeLevel >= 0 ? micVolumeLevel : UserSettings.headsetcontrolMicVolume
+    function setMicVolume(value) {
+        UserSettings.headsetcontrolMicVolume = value
+        if (UserSettings.headsetcontrolMicVolume === value && value >= 0) {
+            settingWriteCount++
+            if (canReadMicVolume)
+                micVolumeLevel = value
+        }
+    }
+    property bool canReadVolumeLimiter: false
+    property int volumeLimiterLevel: -1
+    readonly property int volumeLimiter: volumeLimiterLevel >= 0 ? volumeLimiterLevel : UserSettings.headsetcontrolVolumeLimiter
+    function setVolumeLimiter(value) {
+        UserSettings.headsetcontrolVolumeLimiter = value
+        if (UserSettings.headsetcontrolVolumeLimiter === value && value >= 0) {
+            settingWriteCount++
+            if (canReadVolumeLimiter)
+                volumeLimiterLevel = value
+        }
+    }
+    property bool canReadInactiveTime: false
+    property int inactiveTimeLevel: -1
+    readonly property int inactiveTime: inactiveTimeLevel >= 0 ? inactiveTimeLevel : UserSettings.headsetcontrolInactiveTime
+    function setInactiveTime(value) {
+        UserSettings.headsetcontrolInactiveTime = value
+        if (UserSettings.headsetcontrolInactiveTime === value && value >= 0) {
+            settingWriteCount++
+            if (canReadInactiveTime)
+                inactiveTimeLevel = value
+        }
+    }
+    property bool canReadMicMuteLedBrightness: false
+    property int micMuteLedBrightnessLevel: -1
+    readonly property int micMuteLedBrightness: micMuteLedBrightnessLevel >= 0 ? micMuteLedBrightnessLevel : UserSettings.headsetcontrolMicMuteLedBrightness
+    function setMicMuteLedBrightness(value) {
+        UserSettings.headsetcontrolMicMuteLedBrightness = value
+        if (UserSettings.headsetcontrolMicMuteLedBrightness === value && value >= 0) {
+            settingWriteCount++
+            if (canReadMicMuteLedBrightness)
+                micMuteLedBrightnessLevel = value
+        }
+    }
     property string sidetoneMode: "Levels"
     property int sidetoneGeneration: 1
     property int sidetoneLevel: -1
@@ -99,6 +144,8 @@ QtObject {
     property real equalizerMaximum: 12
     property real equalizerStep: 0.5
     property bool hasEqualizerPresetCurves: true
+    property bool canReadEqualizerPreset: false
+    property bool customEqualizerReported: false
     property int equalizerPreset: UserSettings.headsetcontrolEqualizerPreset
     property bool customEqualizerEnabled: (UserSettings.headsetcontrolEqualizers[activeDeviceKey] || {}).custom || false
     property int equalizerWriteCount: 0

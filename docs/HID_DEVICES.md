@@ -64,6 +64,8 @@ The bridge applies the saved fetch rate before monitoring starts, with a minimum
 
 Keep polling conservative. USB HID reads can be relatively expensive, some devices are slow to respond, and repeated writes may affect battery-powered devices.
 
+Settings the library reports through `canRead()` are read in the same poll. Their hardware state takes precedence over saved values; see [Setting read-back](HEADSETCONTROL_INTEGRATION.md#setting-read-back).
+
 ## Write Operations
 
 The app can request device writes through `HeadsetControlMonitor`:
@@ -73,7 +75,8 @@ The app can request device writes through `HeadsetControlMonitor`:
 - `setVoicePrompts(bool enabled)`
 - `setEqualizerPreset(int preset)`
 - `setSidetone(int value)`
-- `setInactiveTime(int value)`
+- `editSetting(...)` for microphone volume, volume limiter, inactive time, and mic mute LED brightness
+- `editEqualizer(...)` for headsets that report their active preset
 
 The bridge sends a copied desired-settings snapshot to the monitor thread. Each write checks device presence and capability; only successful writes are acknowledged. Failed settings are retried at most three times per value and active device, and the settings pane exposes the error. Refresh resets the retry limit. Keep UI controls capability-gated.
 
@@ -100,7 +103,7 @@ If the device already works in HeadsetControl but not in QontrolPanel, inspect t
 - `setTestModeEnabled(bool enabled)`
 - `setTestProfile(int profile)`
 
-The selector offers profiles 1–8 and 10, with profile 3 as the default. Profile 8 reports charging without a battery level. Profile 10 limits the synthetic device to sidetone, lights and battery so capability-gated controls can be tested. Profile 9 remains reserved.
+The selector offers profiles 1–8 and 10–12, with profile 3 as the default. Profile 8 reports charging without a battery level. Profile 10 limits the synthetic device to sidetone, lights and battery so capability-gated controls can be tested. Profile 11 reports a custom equalizer curve, and profile 12 an inactive time of 0 (never). Profile 6 accepts writes to these settings without reporting them. Profile 9 remains reserved.
 
 Use test mode for UI and settings work when a physical supported headset is not available. Do not treat test mode as proof that USB HID communication works; it only validates the app-side behavior.
 

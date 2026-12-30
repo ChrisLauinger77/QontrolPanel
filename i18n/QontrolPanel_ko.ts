@@ -1004,6 +1004,18 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation>10 - 제한된 기능</translation>
     </message>
     <message>
+        <source>11 - Custom equalizer curve</source>
+        <translation>11 - 사용자 지정 이퀄라이저 곡선</translation>
+    </message>
+    <message>
+        <source>12 - Inactive time disabled</source>
+        <translation>12 - 비활성 시간 사용 안 함</translation>
+    </message>
+    <message>
+        <source>No device reading yet; showing your saved choice</source>
+        <translation>아직 장치에서 읽은 값이 없습니다. 저장해 두신 설정을 표시합니다</translation>
+    </message>
+    <message>
         <source>HeadsetControl Test device</source>
         <translation>HeadsetControl 테스트 장치</translation>
     </message>
@@ -1048,12 +1060,28 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation>프리셋을 선택하면 사용자 지정 곡선 적용이 중단됩니다. 사용자 지정 곡선 설정은 그대로 유지됩니다.</translation>
     </message>
     <message>
+        <source>The headset uses a custom curve that was not set here. Selecting a preset replaces it.</source>
+        <translation>헤드셋이 여기에서 설정하지 않은 사용자 지정 곡선을 사용하고 있습니다. 프리셋을 선택하면 대체됩니다.</translation>
+    </message>
+    <message>
         <source>Set the equalizer preset for your headset</source>
         <translation>헤드셋용 이퀄라이저 프리셋 설정</translation>
     </message>
     <message>
+        <source>Custom</source>
+        <translation>사용자 지정</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>알 수 없음</translation>
+    </message>
+    <message>
         <source>Custom equalizer</source>
         <translation>사용자 지정 이퀄라이저</translation>
+    </message>
+    <message>
+        <source>Apply your saved curve. The bands show this curve; the headset cannot report its own.</source>
+        <translation>저장된 곡선을 적용합니다. 밴드에는 이 곡선이 표시되며, 헤드셋은 자체 곡선을 알려 줄 수 없습니다.</translation>
     </message>
     <message>
         <source>Save and restore a custom curve for this headset.</source>
@@ -1718,6 +1746,10 @@ You can enable it in the Components tab.</source>
     <message>
         <source>Equalizer Preset</source>
         <translation>이퀄라이저 프리셋</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>사용자 지정</translation>
     </message>
     <message>
         <source>Noise cancelling</source>

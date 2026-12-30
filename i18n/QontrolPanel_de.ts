@@ -915,6 +915,18 @@ Wenn Sie meine Arbeit unterstützen möchten, freue ich mich über jeden Beitrag
         <translation>10 - Eingeschränkte Funktionen</translation>
     </message>
     <message>
+        <source>11 - Custom equalizer curve</source>
+        <translation>11 - Benutzerdefinierte Equalizer-Kurve</translation>
+    </message>
+    <message>
+        <source>12 - Inactive time disabled</source>
+        <translation>12 - Inaktivitätszeit deaktiviert</translation>
+    </message>
+    <message>
+        <source>No device reading yet; showing your saved choice</source>
+        <translation>Noch kein Gerätewert gelesen; Ihre gespeicherte Auswahl wird angezeigt</translation>
+    </message>
+    <message>
         <source>HeadsetControl Test device</source>
         <translation>HeadsetControl-Testgerät</translation>
     </message>
@@ -991,12 +1003,28 @@ Wenn Sie meine Arbeit unterstützen möchten, freue ich mich über jeden Beitrag
         <translation>Durch die Auswahl einer Voreinstellung wird die benutzerdefinierte Kurve nicht mehr angewendet. Sie bleibt gespeichert.</translation>
     </message>
     <message>
+        <source>The headset uses a custom curve that was not set here. Selecting a preset replaces it.</source>
+        <translation>Das Headset verwendet eine benutzerdefinierte Kurve, die nicht hier eingestellt wurde. Die Auswahl einer Voreinstellung ersetzt sie.</translation>
+    </message>
+    <message>
         <source>Set the equalizer preset for your headset</source>
         <translation>Stellen Sie die Equalizer-Voreinstellung für Ihr Headset ein</translation>
     </message>
     <message>
+        <source>Custom</source>
+        <translation>Benutzerdefiniert</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Unbekannt</translation>
+    </message>
+    <message>
         <source>Custom equalizer</source>
         <translation>Benutzerdefinierter Equalizer</translation>
+    </message>
+    <message>
+        <source>Apply your saved curve. The bands show this curve; the headset cannot report its own.</source>
+        <translation>Ihre gespeicherte Kurve anwenden. Die Bänder zeigen diese Kurve; das Headset kann seine eigene nicht melden.</translation>
     </message>
     <message>
         <source>Save and restore a custom curve for this headset.</source>
@@ -1717,6 +1745,10 @@ Sie können sie auf der Registerkarte „Komponenten“ aktivieren.</translation
     <message>
         <source>Equalizer Preset</source>
         <translation>Equalizer-Voreinstellung</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Benutzerdefiniert</translation>
     </message>
     <message>
         <source>Noise cancelling</source>

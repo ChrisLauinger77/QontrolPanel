@@ -925,6 +925,18 @@ Si vous souhaitez soutenir mon travail, toute contribution serait grandement app
         <translation>10 - Fonctionnalités limitées</translation>
     </message>
     <message>
+        <source>11 - Custom equalizer curve</source>
+        <translation>11 - Courbe d&apos;égaliseur personnalisée</translation>
+    </message>
+    <message>
+        <source>12 - Inactive time disabled</source>
+        <translation>12 - Délai d&apos;inactivité désactivé</translation>
+    </message>
+    <message>
+        <source>No device reading yet; showing your saved choice</source>
+        <translation>Aucune valeur lue sur l&apos;appareil pour l&apos;instant ; votre choix enregistré est affiché</translation>
+    </message>
+    <message>
         <source>HeadsetControl Test device</source>
         <translation>Périphérique de test HeadsetControl</translation>
     </message>
@@ -1001,12 +1013,28 @@ Si vous souhaitez soutenir mon travail, toute contribution serait grandement app
         <translation>La sélection d&apos;un préréglage désactive l&apos;application de la courbe personnalisée. Votre courbe personnalisée est conservée.</translation>
     </message>
     <message>
+        <source>The headset uses a custom curve that was not set here. Selecting a preset replaces it.</source>
+        <translation>Le casque utilise une courbe personnalisée qui n&apos;a pas été définie ici. La sélection d&apos;un préréglage la remplace.</translation>
+    </message>
+    <message>
         <source>Set the equalizer preset for your headset</source>
         <translation>Définissez le préréglage de l&apos;égaliseur pour votre casque</translation>
     </message>
     <message>
+        <source>Custom</source>
+        <translation>Personnalisé</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Inconnu</translation>
+    </message>
+    <message>
         <source>Custom equalizer</source>
         <translation>Égaliseur personnalisé</translation>
+    </message>
+    <message>
+        <source>Apply your saved curve. The bands show this curve; the headset cannot report its own.</source>
+        <translation>Appliquez votre courbe enregistrée. Les bandes affichent cette courbe ; le casque ne peut pas communiquer la sienne.</translation>
     </message>
     <message>
         <source>Save and restore a custom curve for this headset.</source>
@@ -1736,6 +1764,10 @@ You can enable it in the Components tab.</source>
     <message>
         <source>Equalizer Preset</source>
         <translation>Préréglage de l&apos;égaliseur</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Personnalisé</translation>
     </message>
     <message>
         <source>Noise cancelling</source>

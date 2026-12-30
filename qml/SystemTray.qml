@@ -65,9 +65,11 @@ Platform.SystemTrayIcon {
                     children: HeadsetControlBridge.hasEqualizerPresetsCapability
                         ? HeadsetControlBridge.equalizerPresetNames.map(function(name, index) {
                             return { id: "equalizer:" + index, text: name,
-                                     checked: !HeadsetControlBridge.customEqualizerEnabled
-                                         && HeadsetControlBridge.equalizerPreset === index };
-                          }) : [] },
+                                     checked: HeadsetControlBridge.equalizerPreset === index
+                                         && (HeadsetControlBridge.canReadEqualizerPreset
+                                             || !HeadsetControlBridge.customEqualizerEnabled) };
+                          }).concat([{ text: qsTr("Custom"), checked: true, enabled: false,
+                                      visible: HeadsetControlBridge.customEqualizerReported }]) : [] },
                   { id: "anc", text: qsTr("Noise cancelling"), icon: "qrc:/icons/headsetcontrol.svg",
                     visible: HeadsetControlBridge.hasAncCapability,
                     children: [
@@ -76,7 +78,7 @@ Platform.SystemTrayIcon {
                         { id: "anc:2", text: qsTr("Ambient sound"), checked: UserSettings.headsetcontrolAnc === 2 }
                     ] },
                   { id: "volumeLimiter", text: qsTr("Volume limiter"), icon: "qrc:/icons/panel_volume_100.svg",
-                    visible: HeadsetControlBridge.hasVolumeLimiterCapability, checked: UserSettings.headsetcontrolVolumeLimiter === 1 },
+                    visible: HeadsetControlBridge.hasVolumeLimiterCapability, checked: HeadsetControlBridge.volumeLimiter === 1 },
                   { id: "bluetoothWhenPoweredOn", text: qsTr("Bluetooth on at power-on"), icon: "qrc:/icons/headsetcontrol.svg",
                     visible: HeadsetControlBridge.hasBluetoothWhenPoweredOnCapability, checked: UserSettings.headsetcontrolBluetoothWhenPoweredOn === 1 },
                   { id: "lights", text: qsTr("Lights"), icon: "qrc:/icons/brightness.svg",
@@ -115,7 +117,7 @@ Platform.SystemTrayIcon {
             case "anc:0": UserSettings.headsetcontrolAnc = 0; break;
             case "anc:1": UserSettings.headsetcontrolAnc = 1; break;
             case "anc:2": UserSettings.headsetcontrolAnc = 2; break;
-            case "volumeLimiter": UserSettings.headsetcontrolVolumeLimiter = UserSettings.headsetcontrolVolumeLimiter === 1 ? 0 : 1; break;
+            case "volumeLimiter": HeadsetControlBridge.setVolumeLimiter(HeadsetControlBridge.volumeLimiter === 1 ? 0 : 1); break;
             case "bluetoothWhenPoweredOn": UserSettings.headsetcontrolBluetoothWhenPoweredOn = UserSettings.headsetcontrolBluetoothWhenPoweredOn === 1 ? 0 : 1; break;
             case "lights": UserSettings.headsetcontrolLights = !UserSettings.headsetcontrolLights; break;
             case "voicePrompts": UserSettings.headsetcontrolVoicePrompts = !UserSettings.headsetcontrolVoicePrompts; break;

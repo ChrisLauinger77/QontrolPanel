@@ -30,8 +30,15 @@ ColumnLayout {
         { text: qsTr("6 - Full battery"), value: 6 },
         { text: qsTr("7 - Low battery"), value: 7 },
         { text: qsTr("8 - Charging, level unknown"), value: 8 },
-        { text: qsTr("10 - Limited capabilities"), value: 10 }
+        { text: qsTr("10 - Limited capabilities"), value: 10 },
+        { text: qsTr("11 - Custom equalizer curve"), value: 11 },
+        { text: qsTr("12 - Inactive time disabled"), value: 12 }
     ]
+
+    // A readable control falls back to the saved choice until a reading succeeds.
+    function settingDescription(readable, level, description) {
+        return readable && level < 0 ? qsTr("No device reading yet; showing your saved choice") : description
+    }
 
     Label {
         objectName: "headsetTitle"
@@ -214,17 +221,24 @@ ColumnLayout {
                     title: qsTr("Equalizer Preset")
                     description: HeadsetControlBridge.customEqualizerEnabled
                         ? qsTr("Selecting a preset stops applying the custom curve. Your custom curve is kept.")
-                        : qsTr("Set the equalizer preset for your headset")
+                        : HeadsetControlBridge.customEqualizerReported
+                            ? qsTr("The headset uses a custom curve that was not set here. Selecting a preset replaces it.")
+                            : qsTr("Set the equalizer preset for your headset")
                     additionalControl: CustomComboBox {
+                        objectName: "equalizerPresetSelector"
                         Layout.preferredHeight: 35
                         model: HeadsetControlBridge.equalizerPresetNames
                         enabled: count > 0
+                        displayText: currentIndex >= 0 ? currentText
+                            : HeadsetControlBridge.customEqualizerReported ? qsTr("Custom")
+                            : HeadsetControlBridge.canReadEqualizerPreset ? qsTr("Unknown") : ""
                         function acceptedIndex() {
-                            if (count <= 0) {
+                            // -1: the headset reported no selectable preset.
+                            if (count <= 0 || HeadsetControlBridge.equalizerPreset < 0) {
                                 return -1;
                             }
 
-                            return Math.min(Math.max(0, HeadsetControlBridge.equalizerPreset), count - 1);
+                            return Math.min(HeadsetControlBridge.equalizerPreset, count - 1);
                         }
                         currentIndex: acceptedIndex()
                         onActivated: {
@@ -239,7 +253,9 @@ ColumnLayout {
                     Layout.fillWidth: true
                     title: qsTr("Custom equalizer")
                     description: HeadsetControlBridge.equalizerBandCount > 0
-                        ? qsTr("Save and restore a custom curve for this headset.")
+                        ? (HeadsetControlBridge.canReadEqualizerPreset
+                            ? qsTr("Apply your saved curve. The bands show this curve; the headset cannot report its own.")
+                            : qsTr("Save and restore a custom curve for this headset."))
                         : qsTr("Select an equalizer preset first to load this headset's band layout.")
                     additionalControl: LabeledSwitch {
                         objectName: "customEqualizerSwitch"
@@ -348,25 +364,26 @@ ColumnLayout {
                     enabled: HeadsetControlBridge.hasInactiveTimeCapability
                     Layout.fillWidth: true
                     title: qsTr("Inactive time (minutes)")
-                    description: qsTr("Set the time of inactivity after which your headset will enter power-saving mode")
+                    description: settingDescription(HeadsetControlBridge.canReadInactiveTime,
+                        HeadsetControlBridge.inactiveTimeLevel, qsTr("Set the time of inactivity after which your headset will enter power-saving mode"))
                     additionalControl: RowLayout {
                         spacing: 12
 
                         NFSlider {
                             id: inactiveTimeSlider
                             from: 0
-                            to: 90
-                            value: Math.max(0, UserSettings.headsetcontrolInactiveTime)
+                            to: Math.max(90, HeadsetControlBridge.inactiveTimeLevel)
+                            value: HeadsetControlBridge.inactiveTime
                             Layout.preferredWidth: 180
                             onPressedChanged: {
                                 if (!pressed) {
-                                    UserSettings.headsetcontrolInactiveTime = Math.round(value);
-                                    value = Qt.binding(function() { return Math.max(0, UserSettings.headsetcontrolInactiveTime) })
+                                    HeadsetControlBridge.setInactiveTime(Math.round(value));
+                                    value = Qt.binding(function() { return HeadsetControlBridge.inactiveTime })
                                 }
                             }
                             onWheelChanged: {
-                                UserSettings.headsetcontrolInactiveTime = Math.round(value);
-                                value = Qt.binding(function() { return Math.max(0, UserSettings.headsetcontrolInactiveTime) })
+                                HeadsetControlBridge.setInactiveTime(Math.round(value));
+                                value = Qt.binding(function() { return HeadsetControlBridge.inactiveTime })
                             }
                         }
 
@@ -661,12 +678,13 @@ ColumnLayout {
                     enabled: HeadsetControlBridge.hasMicVolumeCapability
                     Layout.fillWidth: true
                     title: qsTr("Microphone volume")
-                    description: qsTr("Adjust the headset microphone volume (0–128)")
+                    description: settingDescription(HeadsetControlBridge.canReadMicVolume,
+                        HeadsetControlBridge.micVolumeLevel, qsTr("Adjust the headset microphone volume (0–128)"))
 
                     additionalControl: SpinBox {
                         from: -1
                         to: 128
-                        value: UserSettings.headsetcontrolMicVolume
+                        value: HeadsetControlBridge.micVolume
                         editable: true
                         textFromValue: function(value, locale) {
                             return value < 0 ? qsTr("Not set") : value.toLocaleString(locale, "f", 0)
@@ -675,8 +693,8 @@ ColumnLayout {
                             return text === qsTr("Not set") ? -1 : Number.fromLocaleString(locale, text)
                         }
                         onValueModified: {
-                            UserSettings.headsetcontrolMicVolume = value;
-                            value = Qt.binding(function() { return UserSettings.headsetcontrolMicVolume })
+                            HeadsetControlBridge.setMicVolume(value);
+                            value = Qt.binding(function() { return HeadsetControlBridge.micVolume })
                         }
                     }
                 }
@@ -703,14 +721,15 @@ ColumnLayout {
                     enabled: HeadsetControlBridge.hasVolumeLimiterCapability
                     Layout.fillWidth: true
                     title: qsTr("Volume limiter")
-                    description: qsTr("Limit the headset playback volume")
+                    description: settingDescription(HeadsetControlBridge.canReadVolumeLimiter,
+                        HeadsetControlBridge.volumeLimiterLevel, qsTr("Limit the headset playback volume"))
 
                     additionalControl: CustomComboBox {
                         model: [qsTr("Not set"), qsTr("Off"), qsTr("On")]
-                        currentIndex: UserSettings.headsetcontrolVolumeLimiter + 1
+                        currentIndex: HeadsetControlBridge.volumeLimiter + 1
                         onActivated: {
-                            UserSettings.headsetcontrolVolumeLimiter = currentIndex - 1;
-                            currentIndex = Qt.binding(function() { return UserSettings.headsetcontrolVolumeLimiter + 1 })
+                            HeadsetControlBridge.setVolumeLimiter(currentIndex - 1);
+                            currentIndex = Qt.binding(function() { return HeadsetControlBridge.volumeLimiter + 1 })
                         }
                     }
                 }
@@ -720,14 +739,15 @@ ColumnLayout {
                     enabled: HeadsetControlBridge.hasMicMuteLedBrightnessCapability
                     Layout.fillWidth: true
                     title: qsTr("Mic mute LED brightness")
-                    description: qsTr("Adjust the microphone mute indicator brightness")
+                    description: settingDescription(HeadsetControlBridge.canReadMicMuteLedBrightness,
+                        HeadsetControlBridge.micMuteLedBrightnessLevel, qsTr("Adjust the microphone mute indicator brightness"))
 
                     additionalControl: CustomComboBox {
                         model: [qsTr("Not set"), qsTr("Off"), qsTr("Low"), qsTr("Medium"), qsTr("High")]
-                        currentIndex: UserSettings.headsetcontrolMicMuteLedBrightness + 1
+                        currentIndex: HeadsetControlBridge.micMuteLedBrightness + 1
                         onActivated: {
-                            UserSettings.headsetcontrolMicMuteLedBrightness = currentIndex - 1;
-                            currentIndex = Qt.binding(function() { return UserSettings.headsetcontrolMicMuteLedBrightness + 1 })
+                            HeadsetControlBridge.setMicMuteLedBrightness(currentIndex - 1);
+                            currentIndex = Qt.binding(function() { return HeadsetControlBridge.micMuteLedBrightness + 1 })
                         }
                     }
                 }
