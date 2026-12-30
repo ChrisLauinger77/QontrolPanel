@@ -1003,6 +1003,18 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>11 - Custom equalizer curve</source>
+        <translation>11 - Custom equalizer curve</translation>
+    </message>
+    <message>
+        <source>12 - Inactive time disabled</source>
+        <translation>12 - Inactive time disabled</translation>
+    </message>
+    <message>
+        <source>No device reading yet; showing your saved choice</source>
+        <translation>No device reading yet; showing your saved choice</translation>
+    </message>
+    <message>
         <source>HeadsetControl Test device</source>
         <translation>HeadsetControl Test device</translation>
     </message>
@@ -1047,12 +1059,28 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>The headset uses a custom curve that was not set here. Selecting a preset replaces it.</source>
+        <translation>The headset uses a custom curve that was not set here. Selecting a preset replaces it.</translation>
+    </message>
+    <message>
         <source>Set the equalizer preset for your headset</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Custom</source>
+        <translation>Custom</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Unknown</translation>
+    </message>
+    <message>
         <source>Custom equalizer</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply your saved curve. The bands show this curve; the headset cannot report its own.</source>
+        <translation>Apply your saved curve. The bands show this curve; the headset cannot report its own.</translation>
     </message>
     <message>
         <source>Save and restore a custom curve for this headset.</source>
@@ -1716,6 +1744,10 @@ You can enable it in the Components tab.</source>
     <message>
         <source>Equalizer Preset</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Custom</translation>
     </message>
     <message>
         <source>Noise cancelling</source>

@@ -914,6 +914,18 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation>10 - 功能受限</translation>
     </message>
     <message>
+        <source>11 - Custom equalizer curve</source>
+        <translation>11 - 自定义均衡器曲线</translation>
+    </message>
+    <message>
+        <source>12 - Inactive time disabled</source>
+        <translation>12 - 闲置时间已禁用</translation>
+    </message>
+    <message>
+        <source>No device reading yet; showing your saved choice</source>
+        <translation>尚未读取到设备值；显示已保存的选择</translation>
+    </message>
+    <message>
         <source>HeadsetControl Test device</source>
         <translation>HeadsetControl 测试设备</translation>
     </message>
@@ -990,12 +1002,28 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation>选择预设后将停止应用自定义曲线，但会保留该曲线。</translation>
     </message>
     <message>
+        <source>The headset uses a custom curve that was not set here. Selecting a preset replaces it.</source>
+        <translation>耳机正在使用并非在此处设置的自定义曲线。选择预设会将其替换。</translation>
+    </message>
+    <message>
         <source>Set the equalizer preset for your headset</source>
         <translation>设置耳机的均衡器预设</translation>
     </message>
     <message>
+        <source>Custom</source>
+        <translation>自定义</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>未知</translation>
+    </message>
+    <message>
         <source>Custom equalizer</source>
         <translation>自定义均衡器</translation>
+    </message>
+    <message>
+        <source>Apply your saved curve. The bands show this curve; the headset cannot report its own.</source>
+        <translation>应用已保存的曲线。各频段显示的是该曲线；耳机无法报告其自身的曲线。</translation>
     </message>
     <message>
         <source>Save and restore a custom curve for this headset.</source>
@@ -1716,6 +1744,10 @@ You can enable it in the Components tab.</source>
     <message>
         <source>Equalizer Preset</source>
         <translation>均衡器预设</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>自定义</translation>
     </message>
     <message>
         <source>Noise cancelling</source>

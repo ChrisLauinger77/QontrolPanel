@@ -6,7 +6,6 @@ QtObject {
     property bool enableMediaSessionManager: true
     property bool headsetcontrolLights: false
     property int headsetcontrolBluetoothWhenPoweredOn: -1
-    property int headsetcontrolVolumeLimiter: -1
     property bool headsetcontrolVoicePrompts: true
     property bool headsetcontrolRotateToMute: false
     property int headsetcontrolEqualizerPreset: 0
@@ -65,6 +64,10 @@ QtObject {
     property bool hasChatMixCapability: true
     property bool hasEqualizerPresetsCapability: true
     property int equalizerPreset: 0
+    property bool canReadEqualizerPreset: false
+    property bool customEqualizerReported: false
+    property int volumeLimiter: -1
+    function setVolumeLimiter(value) { volumeLimiter = value }
     property bool customEqualizerEnabled: false
     function setEqualizerPreset(preset) { equalizerPreset = preset; customEqualizerEnabled = false }
     property var equalizerPresetNames: ["Flat", "Music"]

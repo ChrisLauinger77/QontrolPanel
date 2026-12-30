@@ -439,7 +439,7 @@ private slots:
         connect(&monitor, &HeadsetControlMonitor::equalizerApplied, &monitor,
                 [&](bool curve) { if (!curve) presetApplied = true; });
         QSignalSpy writes(&monitor, &HeadsetControlMonitor::equalizerApplied);
-        monitor.setTestProfile(3);
+        monitor.setTestProfile(6); // Write-only preset: saved selections are restored.
         monitor.setTestModeEnabled(true);
         monitor.startMonitoring();
         const auto key = monitor.snapshot().activeDeviceKey;
@@ -500,7 +500,7 @@ private slots:
             headsetcontrol::enableTestDevice(wasEnabled);
             headsetcontrol::setTestProfile(previousProfile);
         });
-        monitor.setTestProfile(3);
+        monitor.setTestProfile(6); // Write-only preset: saved selections are restored.
         monitor.setTestModeEnabled(true);
         QSignalSpy writes(&monitor, &HeadsetControlMonitor::equalizerApplied);
         QSignalSpy errors(&monitor, &HeadsetControlMonitor::operationErrorChanged);
@@ -548,7 +548,7 @@ private slots:
         for (int i = 0; i < 5; ++i) send();
         QCOMPARE(writes.size(), 4);
         QVERIFY(errors.last().at(0).toString().contains("retry limit"));
-        headsetcontrol::setTestProfile(3);
+        headsetcontrol::setTestProfile(6);
         monitor.requestRefresh();
         QCOMPARE(writes.size(), 5);
         QVERIFY(errors.last().at(0).toString().isEmpty());
@@ -1037,7 +1037,7 @@ private slots:
         monitor.stopMonitoring();
         monitor.setTestProfile(8);
         QCOMPARE(monitor.snapshot().testProfile, 8);
-        for (int unsupported : {9, 11}) {
+        for (int unsupported : {9, 13}) {
             monitor.setTestProfile(unsupported);
             QCOMPARE(monitor.snapshot().testProfile, 8);
         }
@@ -1322,7 +1322,7 @@ private slots:
             headsetcontrol::enableTestDevice(wasEnabled);
             headsetcontrol::setTestProfile(previousProfile);
         });
-        monitor.setTestProfile(3);
+        monitor.setTestProfile(6); // None of these settings is readable here.
         monitor.setTestModeEnabled(true);
         QSignalSpy errors(&monitor, &HeadsetControlMonitor::operationErrorChanged);
         monitor.setDesiredSettings({{key, -1}});
@@ -2211,6 +2211,636 @@ private slots:
         QVERIFY(!monitor.snapshot().canReadHeadsetVolume);
         QCOMPARE(monitor.snapshot().headsetVolumeLevel, -1);
         QCOMPARE(adopted.size(), 1);
+    }
+
+    void readableSettingsFollowHardware_data()
+    {
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<int>("capability");
+        QTest::addColumn<int>("maximum");
+        QTest::addColumn<int>("reported"); // Pinned test device.
+        QTest::addColumn<int>("external");
+        QTest::addColumn<int>("edited");
+        QTest::newRow("micVolume") << QString("micVolume") << int(CAP_MICROPHONE_VOLUME) << 128 << 72 << 0 << 100;
+        QTest::newRow("volumeLimiter") << QString("volumeLimiter") << int(CAP_VOLUME_LIMITER) << 1 << 1 << 0 << 1;
+        QTest::newRow("inactiveTime") << QString("inactiveTime") << int(CAP_INACTIVE_TIME) << 255 << 30 << 0 << 45;
+        QTest::newRow("inactiveTimeExtended") << QString("inactiveTime") << int(CAP_INACTIVE_TIME) << 255 << 30 << 120 << 119;
+        QTest::newRow("micMuteLedBrightness") << QString("micMuteLedBrightness")
+            << int(CAP_MICROPHONE_MUTE_LED_BRIGHTNESS) << 3 << 1 << 0 << 3;
+    }
+
+    void readableSettingsFollowHardware()
+    {
+        QFETCH(QString, key); QFETCH(int, capability); QFETCH(int, maximum);
+        QFETCH(int, reported); QFETCH(int, external); QFETCH(int, edited);
+        const bool wasEnabled = headsetcontrol::isTestDeviceEnabled();
+        const int previousProfile = headsetcontrol::getTestProfile();
+        bool connected = true;
+        std::optional<int> hardware; // Empty: this read fails while the headset stays reachable.
+        int reads = 0;
+        HeadsetControlMonitor monitor(nullptr, [&] {
+            auto devices = connected ? headsetcontrol::discover() : std::vector<headsetcontrol::Headset>{};
+            std::erase_if(devices, [](const auto& headset) {
+                return headset.vendorId() != 0xF00B || headset.productId() != 0xA00C;
+            });
+            return devices;
+        }, [](const headsetcontrol::Headset& headset) { return headset.getEqualizerInfo(); },
+        &headsetcontrol::Headset::getSidetoneMode, [](const headsetcontrol::Headset&) { return QString("device-a"); },
+        [&](headsetcontrol::Headset&, capabilities requested) -> headsetcontrol::Result<int> {
+            if (int(requested) != capability)
+                return headsetcontrol::DeviceError::timeout("Not under test");
+            ++reads;
+            if (!hardware)
+                return headsetcontrol::DeviceError::timeout("Simulated read failure");
+            return *hardware;
+        });
+        const auto cleanup = qScopeGuard([&] {
+            monitor.stopMonitoring();
+            headsetcontrol::enableTestDevice(wasEnabled);
+            headsetcontrol::setTestProfile(previousProfile);
+        });
+        QList<int> writes;
+        connect(&monitor, &HeadsetControlMonitor::settingApplied, &monitor, [&](const QString& applied, const QVariant& value) {
+            if (applied == key) {
+                writes.append(value.toInt());
+                hardware = value.toInt();
+            }
+        });
+        QSignalSpy adopted(&monitor, &HeadsetControlMonitor::settingAdopted);
+        QSignalSpy equalizerWrites(&monitor, &HeadsetControlMonitor::equalizerApplied);
+        QSignalSpy errors(&monitor, &HeadsetControlMonitor::operationErrorChanged);
+        const auto readback = [&] { return monitor.snapshot().settingReadbacks.value(key); };
+        monitor.setTestProfile(3);
+        monitor.setTestModeEnabled(true);
+        monitor.setDesiredSettings({{key, edited}});
+
+        // A failed first read stays unknown and restores neither the saved value nor zero.
+        monitor.startMonitoring();
+        QVERIFY(readback().readable);
+        QCOMPARE(reads, 1);
+        QCOMPARE(readback().level, -1);
+        QVERIFY(!monitor.getCachedDevices().first().settingLevels.contains(key));
+        monitor.setDesiredSettings({{"lights", false}});
+        QCOMPARE(adopted.size(), 0);
+        QVERIFY(writes.isEmpty());
+
+        // Out-of-range values are unknown too.
+        for (int invalid : {-1, maximum + 1}) {
+            hardware = invalid;
+            monitor.requestRefresh();
+            QCOMPARE(readback().level, -1);
+        }
+        QCOMPARE(adopted.size(), 0);
+
+        // Successful readings and external changes, including zero, are adopted without writing.
+        for (int value : {reported, external, reported}) {
+            hardware = value;
+            for (int poll = 0; poll < 2; ++poll) {
+                monitor.requestRefresh();
+                QCOMPARE(readback().level, value);
+                QCOMPARE(monitor.getCachedDevices().first().settingLevels.value(key), value);
+                QCOMPARE(adopted.last().at(0).toString(), key);
+                QCOMPARE(adopted.last().at(1).toInt(), value);
+            }
+            monitor.setDesiredSettings({{"lights", value != reported}}); // Unrelated settings snapshot.
+        }
+        QCOMPARE(adopted.size(), 3);
+        hardware.reset();
+        monitor.requestRefresh();
+        QCOMPARE(readback().level, -1);
+        QCOMPARE(adopted.size(), 3);
+        QVERIFY(writes.isEmpty());
+
+        // An explicit edit writes once; matching readings neither echo nor replay it.
+        hardware = external;
+        monitor.requestRefresh();
+        QCOMPARE(adopted.size(), 4);
+        monitor.editSetting(key, edited, 7, "device-a");
+        QCOMPARE(writes, QList<int>{edited});
+        QCOMPARE(readback().level, edited);
+        QCOMPARE(readback().requestRevision, quint64(7));
+        monitor.requestRefresh();
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 1);
+        QCOMPARE(adopted.size(), 4);
+        hardware = external; // Changed on the headset after the edit.
+        monitor.requestRefresh();
+        QCOMPARE(readback().level, external);
+        QCOMPARE(adopted.size(), 5);
+        QCOMPARE(adopted.last().at(2).toULongLong(), quint64(7));
+
+        // An edit aimed at another headset, and "Not set", never write to this one.
+        monitor.editSetting(key, edited, 8, "device-b");
+        monitor.requestRefresh();
+        QCOMPARE(adopted.size(), 6);
+        QCOMPARE(adopted.last().at(1).toInt(), external);
+        monitor.editSetting(key, -1, 9, "device-a");
+        monitor.requestRefresh();
+        QCOMPARE(adopted.size(), 7);
+        QCOMPARE(writes.size(), 1);
+
+        // Reconnecting reads again. Only an edit made while disconnected is written.
+        connected = false;
+        monitor.requestRefresh();
+        QVERIFY(!readback().readable);
+        QCOMPARE(readback().level, -1);
+        hardware = reported;
+        connected = true;
+        monitor.requestRefresh();
+        QCOMPARE(readback().level, reported);
+        QCOMPARE(writes.size(), 1);
+        hardware = external;
+        monitor.requestRefresh();
+        connected = false;
+        monitor.requestRefresh();
+        monitor.editSetting(key, edited, 10, "device-a");
+        QCOMPARE(writes.size(), 1);
+        connected = true;
+        monitor.requestRefresh();
+        QCOMPARE(writes, (QList<int>{edited, edited}));
+        QCOMPARE(readback().level, edited);
+
+        // Failed writes are bounded, then the hardware value wins again.
+        hardware = external;
+        monitor.requestRefresh();
+        const int adoptions = adopted.size();
+        headsetcontrol::setTestProfile(10); // The library now rejects this setter.
+        monitor.editSetting(key, edited, 11, "device-a");
+        QVERIFY(errors.last().at(0).toString().startsWith(key + ": "));
+        QCOMPARE(readback().level, external);
+        monitor.setDesiredSettings({});
+        QVERIFY(!errors.last().at(0).toString().contains("retry limit reached"));
+        monitor.setDesiredSettings({});
+        QVERIFY(errors.last().at(0).toString().contains(key + ": retry limit reached"));
+        headsetcontrol::setTestProfile(3);
+        monitor.setDesiredSettings({});
+        QVERIFY(errors.last().at(0).toString().isEmpty());
+        monitor.requestRefresh();
+        QCOMPARE(adopted.size(), adoptions + 1); // Also when the value never changed.
+        QCOMPARE(adopted.last().at(1).toInt(), external);
+        QCOMPARE(writes.size(), 2);
+
+        // Unreachable headsets are not queried.
+        const int previousReads = reads;
+        for (int profile : {1, 4, 5}) { // Selectable for write tests, but their battery query fails.
+            monitor.setTestProfile(profile);
+            QVERIFY(readback().readable);
+            QCOMPARE(reads, previousReads);
+            QCOMPARE(readback().level, -1);
+        }
+
+        // Write-only headsets restore the saved value once and never claim a reading.
+        connected = false;
+        monitor.requestRefresh();
+        connected = true;
+        monitor.setTestProfile(6);
+        QVERIFY(!readback().readable);
+        QCOMPARE(reads, previousReads);
+        QCOMPARE(writes, (QList<int>{edited, edited, external}));
+        monitor.editSetting(key, edited, 12, "device-a");
+        QCOMPARE(writes.last(), edited);
+        monitor.editSetting(key, edited, 13, "device-a"); // Already acknowledged.
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 4);
+        QCOMPARE(readback().level, -1);
+        QCOMPARE(readback().requestRevision, quint64(13));
+        monitor.stopMonitoring();
+        monitor.startMonitoring();
+        QCOMPARE(writes.size(), 5);
+        QCOMPARE(adopted.size(), adoptions + 1);
+        QCOMPARE(equalizerWrites.size(), 0); // No equalizer selection was ever saved.
+    }
+
+    void settingEditWaitsForItsOwnHeadset()
+    {
+        const bool wasEnabled = headsetcontrol::isTestDeviceEnabled();
+        const int previousProfile = headsetcontrol::getTestProfile();
+        QString deviceKey = "device-a";
+        bool connected = true;
+        HeadsetControlMonitor monitor(nullptr, [&] {
+            auto devices = connected ? headsetcontrol::discover() : std::vector<headsetcontrol::Headset>{};
+            std::erase_if(devices, [](const auto& headset) {
+                return headset.vendorId() != 0xF00B || headset.productId() != 0xA00C;
+            });
+            return devices;
+        }, [](const headsetcontrol::Headset& headset) { return headset.getEqualizerInfo(); },
+        &headsetcontrol::Headset::getSidetoneMode, [&](const headsetcontrol::Headset&) { return deviceKey; });
+        const auto cleanup = qScopeGuard([&] {
+            monitor.stopMonitoring();
+            headsetcontrol::enableTestDevice(wasEnabled);
+            headsetcontrol::setTestProfile(previousProfile);
+        });
+        QStringList writes;
+        connect(&monitor, &HeadsetControlMonitor::settingApplied, &monitor, [&](const QString& key, const QVariant& value) {
+            if (key == "micVolume")
+                writes.append(deviceKey + ":" + value.toString());
+        });
+        QSignalSpy equalizerWrites(&monitor, &HeadsetControlMonitor::equalizerApplied);
+        const auto connectAs = [&](const QString& key, int profile) {
+            connected = false;
+            monitor.requestRefresh();
+            deviceKey = key;
+            connected = true;
+            monitor.setTestProfile(profile); // Polls when the profile changes.
+            monitor.requestRefresh();
+        };
+        monitor.setTestProfile(3);
+        monitor.setTestModeEnabled(true);
+        monitor.startMonitoring();
+        connected = false;
+        monitor.requestRefresh();
+        const QVariantMap entry{{"custom", false}, {"preset", 1}, {"bands", QVariantList{}}};
+        monitor.editSetting("micVolume", 40, 1, "device-a");
+        monitor.editEqualizer(entry, 1, "device-a");
+        connectAs("device-b", 6);
+        QCOMPARE(writes, QStringList{"device-b:40"}); // Write-only: restores the shared preference.
+        connectAs("device-a", 3);
+        QCOMPARE(writes, (QStringList{"device-b:40", "device-a:40"}));
+        QCOMPARE(equalizerWrites.size(), 1); // The equalizer edit also reached only its own headset.
+        QCOMPARE(monitor.snapshot().activeEqualizerPreset, 2); // Fixed test-device reading from the last poll.
+
+        connected = false;
+        monitor.requestRefresh();
+        monitor.editSetting("micVolume", 50, 2, "device-a");
+        connectAs("device-b", 2); // Readable: its reading replaces the shared preference and the edit.
+        connectAs("device-a", 3);
+        QCOMPARE(writes.size(), 2);
+        QCOMPARE(monitor.snapshot().settingReadbacks.value("micVolume").level, 72);
+
+        connected = false;
+        monitor.requestRefresh();
+        monitor.editSetting("micVolume", 60, 3, "device-a");
+        monitor.stopMonitoring(); // Discards deferred edits.
+        connected = true;
+        monitor.startMonitoring();
+        QCOMPARE(writes.size(), 2);
+        QCOMPARE(equalizerWrites.size(), 1);
+    }
+
+    void testDeviceProfilesReportHardwareState()
+    {
+        const bool wasEnabled = headsetcontrol::isTestDeviceEnabled();
+        const int previousProfile = headsetcontrol::getTestProfile();
+        HeadsetControlMonitor monitor(nullptr, [] {
+            auto devices = headsetcontrol::discover();
+            std::erase_if(devices, [](const auto& headset) {
+                return headset.vendorId() != 0xF00B || headset.productId() != 0xA00C;
+            });
+            return devices;
+        });
+        const auto cleanup = qScopeGuard([&] {
+            monitor.stopMonitoring();
+            headsetcontrol::enableTestDevice(wasEnabled);
+            headsetcontrol::setTestProfile(previousProfile);
+        });
+        QSignalSpy writes(&monitor, &HeadsetControlMonitor::settingApplied);
+        const auto level = [&](const char* key) { return monitor.snapshot().settingReadbacks.value(key).level; };
+        monitor.setTestProfile(3);
+        monitor.setTestModeEnabled(true);
+        // Saved values differ from every reading below; none may reach the hardware.
+        monitor.setDesiredSettings({{"micVolume", 0}, {"volumeLimiter", 0}, {"inactiveTime", 90},
+                                    {"micMuteLedBrightness", 3}, {"equalizerPreset", 0}});
+        monitor.startMonitoring();
+        for (int profile : {3, 11, 12, 3}) {
+            monitor.setTestProfile(profile);
+            QCOMPARE(monitor.snapshot().testProfile, profile);
+            QCOMPARE(level("micVolume"), 72);
+            QCOMPARE(level("volumeLimiter"), 1);
+            QCOMPARE(level("micMuteLedBrightness"), 1);
+            QCOMPARE(level("inactiveTime"), profile == 12 ? 0 : 30); // Zero means never, not unknown.
+            QVERIFY(monitor.snapshot().canReadEqualizerPreset);
+            QCOMPARE(monitor.snapshot().activeEqualizerPreset, profile == 11 ? int(headsetcontrol::EQUALIZER_PRESET_CUSTOM) : 2);
+            monitor.requestRefresh();
+        }
+        QCOMPARE(writes.size(), 0);
+        monitor.setTestProfile(10);
+        for (const char* key : {"micVolume", "volumeLimiter", "inactiveTime", "micMuteLedBrightness"}) {
+            QVERIFY(!monitor.snapshot().settingReadbacks.value(key).readable);
+            QCOMPARE(level(key), -1);
+        }
+        QVERIFY(!monitor.snapshot().canReadEqualizerPreset);
+        QCOMPARE(monitor.snapshot().activeEqualizerPreset, -1);
+        for (const auto& write : writes)
+            QCOMPARE(write.at(0).toString(), QString("sidetone")); // Write-only here, so it is restored.
+    }
+
+    void readableEqualizerWritesOnlyExplicitEdits()
+    {
+        const bool wasEnabled = headsetcontrol::isTestDeviceEnabled();
+        const int previousProfile = headsetcontrol::getTestProfile();
+        bool connected = true;
+        bool layoutKnown = true;
+        std::optional<int> hardware = headsetcontrol::EQUALIZER_PRESET_CUSTOM;
+        HeadsetControlMonitor monitor(nullptr, [&] {
+            auto devices = connected ? headsetcontrol::discover() : std::vector<headsetcontrol::Headset>{};
+            std::erase_if(devices, [](const auto& headset) {
+                return headset.vendorId() != 0xF00B || headset.productId() != 0xA00C;
+            });
+            return devices;
+        }, [&](const headsetcontrol::Headset& headset) {
+            return layoutKnown ? headset.getEqualizerInfo() : std::nullopt;
+        }, &headsetcontrol::Headset::getSidetoneMode, [](const headsetcontrol::Headset&) { return QString("device-a"); },
+        [&](headsetcontrol::Headset&, capabilities capability) -> headsetcontrol::Result<int> {
+            if (capability != CAP_EQUALIZER_PRESET || !hardware)
+                return headsetcontrol::DeviceError::timeout("Simulated read failure");
+            return *hardware;
+        });
+        const auto cleanup = qScopeGuard([&] {
+            monitor.stopMonitoring();
+            headsetcontrol::enableTestDevice(wasEnabled);
+            headsetcontrol::setTestProfile(previousProfile);
+        });
+        QSignalSpy writes(&monitor, &HeadsetControlMonitor::equalizerApplied);
+        QSignalSpy errors(&monitor, &HeadsetControlMonitor::operationErrorChanged);
+        const auto active = [&] { return monitor.snapshot().activeEqualizerPreset; };
+        QVariantList bands{3., 0., 0., 0., 0., 0., 0., 0., 0., 0.};
+        const QVariantMap curve{{"custom", true}, {"preset", 1}, {"bands", bands}};
+        const QVariantMap preset{{"custom", false}, {"preset", 1}, {"bands", bands}};
+        const auto saved = [](const QVariantMap& entry) {
+            return QVariantMap{{"equalizerPreset", 0}, {"equalizers", QVariantMap{{"device-a", entry}}}};
+        };
+        monitor.setTestProfile(3);
+        monitor.setTestModeEnabled(true);
+        // Neither saved selection replaces what the headset reports, custom or not.
+        for (const auto& entry : {curve, preset}) {
+            monitor.setDesiredSettings(saved(entry));
+            monitor.startMonitoring();
+            for (std::optional<int> reading : {std::optional<int>(headsetcontrol::EQUALIZER_PRESET_CUSTOM), std::optional<int>(2),
+                                               std::optional<int>(), std::optional<int>(headsetcontrol::EQUALIZER_PRESET_CUSTOM)}) {
+                hardware = reading;
+                monitor.requestRefresh();
+                QCOMPARE(active(), reading.value_or(-1));
+                monitor.setDesiredSettings(saved(entry));
+            }
+            connected = false;
+            monitor.requestRefresh();
+            QCOMPARE(active(), -1);
+            QVERIFY(!monitor.snapshot().canReadEqualizerPreset);
+            connected = true;
+            monitor.requestRefresh();
+            QCOMPARE(active(), int(headsetcontrol::EQUALIZER_PRESET_CUSTOM));
+            monitor.stopMonitoring();
+        }
+        QCOMPARE(writes.size(), 0);
+        QVERIFY(errors.last().at(0).toString().isEmpty());
+
+        // Explicit edits write once each, also when they repeat the saved selection.
+        monitor.startMonitoring();
+        monitor.editEqualizer(preset, 1, "device-a");
+        QCOMPARE(writes.size(), 1);
+        QCOMPARE(active(), 1);
+        QCOMPARE(monitor.snapshot().equalizerRequestRevision, quint64(1));
+        hardware = headsetcontrol::EQUALIZER_PRESET_CUSTOM; // Changed outside the app.
+        monitor.requestRefresh();
+        QCOMPARE(active(), int(headsetcontrol::EQUALIZER_PRESET_CUSTOM));
+        QCOMPARE(writes.size(), 1);
+        monitor.editEqualizer(preset, 2, "device-a");
+        QCOMPARE(writes.size(), 2);
+        monitor.editEqualizer(curve, 3, "device-a");
+        QCOMPARE(writes.size(), 3);
+        QCOMPARE(writes.last().at(0).toBool(), true);
+        QCOMPARE(active(), int(headsetcontrol::EQUALIZER_PRESET_CUSTOM));
+        for (int reading : {int(headsetcontrol::EQUALIZER_PRESET_CUSTOM), 0, 3}) {
+            hardware = reading;
+            monitor.requestRefresh();
+            QCOMPARE(active(), reading);
+        }
+        monitor.editEqualizer(curve, 4, "device-b");
+        QCOMPARE(monitor.snapshot().equalizerRequestRevision, quint64(4));
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 3);
+
+        // Failures are bounded and an exhausted edit is not replayed after recovery.
+        headsetcontrol::setTestProfile(1);
+        monitor.editEqualizer(preset, 5, "device-a");
+        QVERIFY(errors.last().at(0).toString().contains("Test error condition"));
+        QCOMPARE(active(), 3); // The last reading still stands.
+        monitor.setDesiredSettings({});
+        QVERIFY(!errors.last().at(0).toString().contains("retry limit reached"));
+        monitor.setDesiredSettings({});
+        QVERIFY(errors.last().at(0).toString().contains("equalizer: retry limit reached"));
+        headsetcontrol::setTestProfile(3);
+        monitor.setDesiredSettings({});
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 3);
+        QVERIFY(errors.last().at(0).toString().isEmpty());
+        // A transient failure keeps the edit for the next poll.
+        headsetcontrol::setTestProfile(1);
+        monitor.editEqualizer(preset, 6, "device-a");
+        headsetcontrol::setTestProfile(3);
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 4);
+
+        // An unusable curve is reported once and never retried by polling.
+        auto mismatched = curve;
+        mismatched["bands"] = QVariantList{0.};
+        monitor.editEqualizer(mismatched, 7, "device-a");
+        QVERIFY(errors.last().at(0).toString().contains("equalizerCurve"));
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 4);
+        QVERIFY(errors.last().at(0).toString().isEmpty());
+
+        // Bootstrapping an unknown layout happens only as part of an explicit edit.
+        connected = false;
+        monitor.requestRefresh();
+        layoutKnown = false;
+        connected = true;
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 4);
+        const auto revealLayout = connect(&monitor, &HeadsetControlMonitor::equalizerApplied, &monitor,
+                                          [&](bool custom) { layoutKnown = layoutKnown || !custom; });
+        monitor.editEqualizer(curve, 8, "device-a");
+        disconnect(revealLayout);
+        QCOMPARE(writes.size(), 6);
+        QCOMPARE(writes.at(4).at(0).toBool(), false);
+        QCOMPARE(writes.at(5).at(0).toBool(), true);
+        layoutKnown = false;
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 6);
+
+        // The same saved entry is still restored once where the preset is write-only.
+        layoutKnown = true;
+        monitor.setDesiredSettings(saved(preset));
+        QCOMPARE(writes.size(), 6);
+        monitor.setTestProfile(6);
+        QCOMPARE(active(), -1);
+        QCOMPARE(writes.size(), 7);
+        monitor.editEqualizer(preset, 9, "device-a");
+        monitor.requestRefresh();
+        QCOMPARE(writes.size(), 7);
+        QCOMPARE(monitor.snapshot().equalizerRequestRevision, quint64(9));
+    }
+
+    void settingBridgeKeepsEditsAndAdoptsReadings_data()
+    {
+        QTest::addColumn<QByteArray>("name");
+        QTest::addColumn<int>("reading");
+        QTest::addColumn<int>("edited");
+        QTest::newRow("micVolume") << QByteArray("MicVolume") << 72 << 100;
+        QTest::newRow("volumeLimiter") << QByteArray("VolumeLimiter") << 1 << 0;
+        QTest::newRow("inactiveTime") << QByteArray("InactiveTime") << 30 << 45;
+        QTest::newRow("inactiveTimeExtended") << QByteArray("InactiveTime") << 120 << 119;
+        QTest::newRow("inactiveTimeMaximum") << QByteArray("InactiveTime") << 255 << 254;
+        QTest::newRow("micMuteLedBrightness") << QByteArray("MicMuteLedBrightness") << 1 << 3;
+    }
+
+    void settingBridgeKeepsEditsAndAdoptsReadings()
+    {
+        QFETCH(QByteArray, name); QFETCH(int, reading); QFETCH(int, edited);
+        const QByteArray property = name.left(1).toLower() + name.mid(1);
+        const QByteArray setting = "headsetcontrol" + name;
+        const QString key = QString::fromLatin1(property);
+        auto* settings = UserSettings::instance();
+        settings->setHeadsetcontrolMonitoring(false);
+        QVERIFY(settings->setProperty(setting.constData(), edited));
+        auto* bridge = HeadsetControlBridge::instance();
+        const auto cleanup = qScopeGuard([&] {
+            delete bridge;
+            drainRetiredWorkerThreads();
+        });
+        HeadsetControlState state;
+        const auto applyState = [&](int level, quint64 revision, bool readable = true) {
+            state.anyDeviceFound = true;
+            state.activeDeviceKey = "device-a";
+            state.settingReadbacks[key] = {readable, level, revision};
+            return QMetaObject::invokeMethod(bridge, "applyState", Qt::DirectConnection, Q_ARG(HeadsetControlState, state));
+        };
+        const auto adopt = [&](int level, quint64 revision) {
+            return QMetaObject::invokeMethod(bridge, "adoptSetting", Qt::DirectConnection, Q_ARG(QString, key),
+                                             Q_ARG(int, level), Q_ARG(quint64, revision));
+        };
+        const auto shown = [&] { return bridge->property(property.constData()).toInt(); };
+        const auto saved = [&] { return settings->property(setting.constData()).toInt(); };
+        const auto readable = [&] { return bridge->property(("canRead" + name).constData()).toBool(); };
+        QSignalSpy changes(bridge, &HeadsetControlBridge::settingReadbacksChanged);
+        QVERIFY(applyState(-1, 0));
+        QVERIFY(readable());
+        QCOMPARE(bridge->property((property + "Level").constData()).toInt(), -1);
+        QCOMPARE(shown(), edited); // Unknown readings fall back to the saved choice, not zero.
+        QCOMPARE(changes.size(), 1);
+        QVERIFY(applyState(-1, 0));
+        QCOMPARE(changes.size(), 1);
+        // The reading replaces the saved value without becoming an edit of its own.
+        QVERIFY(adopt(reading, 0));
+        QVERIFY(applyState(reading, 0));
+        QCOMPARE(saved(), reading);
+        QCOMPARE(shown(), reading);
+        QVERIFY(adopt(edited, 0));
+        QCOMPARE(shown(), reading); // A pending edit would show the adopted value here.
+        QVERIFY(adopt(reading, 0));
+
+        // The latest edit stays visible until its own command has been processed.
+        QVERIFY(QMetaObject::invokeMethod(bridge, ("set" + name).constData(), Q_ARG(int, edited)));
+        QVERIFY(QMetaObject::invokeMethod(bridge, ("set" + name).constData(), Q_ARG(int, edited))); // Same value: revision 2.
+        QCOMPARE(saved(), edited);
+        QCOMPARE(shown(), edited);
+        QVERIFY(adopt(reading, 1)); // Reading older than the latest edit.
+        QCOMPARE(saved(), edited);
+        QVERIFY(applyState(reading, 1));
+        QCOMPARE(shown(), edited);
+        QVERIFY(applyState(edited, 2));
+        QCOMPARE(shown(), edited);
+        QVERIFY(adopt(reading, 2)); // Later external change.
+        QVERIFY(applyState(reading, 2));
+        QCOMPARE(saved(), reading);
+        QCOMPARE(shown(), reading);
+        QVERIFY(QMetaObject::invokeMethod(bridge, ("set" + name).constData(), Q_ARG(int, edited)));
+        QVERIFY(applyState(reading, 3)); // Failed command: show the hardware value.
+        QCOMPARE(shown(), reading);
+        QVERIFY(applyState(-1, 3, false)); // Write-only headset: the saved choice again.
+        QVERIFY(!readable());
+        QCOMPARE(shown(), edited);
+    }
+
+    void equalizerBridgeSeparatesObservedStateFromSavedSelection()
+    {
+        auto* settings = UserSettings::instance();
+        settings->setHeadsetcontrolMonitoring(false);
+        settings->setHeadsetcontrolEqualizers({});
+        auto* bridge = HeadsetControlBridge::instance();
+        const auto cleanup = qScopeGuard([&] {
+            delete bridge;
+            drainRetiredWorkerThreads();
+            settings->setHeadsetcontrolEqualizers({});
+        });
+        HeadsetControlState state;
+        state.anyDeviceFound = true;
+        state.hasEqualizerCapability = true;
+        state.hasEqualizerPresetsCapability = true;
+        state.canReadEqualizerPreset = true;
+        state.activeDeviceKey = "device-a";
+        state.equalizerLayout = {3, 0, 0.5, -12, 12};
+        state.equalizerPresetNames = {"Flat", "Bass", "Focus"};
+        const QVariantList flat{0., 0., 0.};
+        const QVariantList bass{6., 2., 0.};
+        state.equalizerPresetCurves = {QVariant(flat), QVariant(bass), QVariant(QVariantList{-1., 4., 0.})};
+        const auto report = [&](int preset, quint64 revision) {
+            state.activeEqualizerPreset = preset;
+            state.equalizerRequestRevision = revision;
+            return QMetaObject::invokeMethod(bridge, "applyState", Qt::DirectConnection, Q_ARG(HeadsetControlState, state));
+        };
+        const auto entry = [&] { return settings->headsetcontrolEqualizers().value("device-a").toMap(); };
+        const auto firstBand = [&] { return bridge->equalizerBands()->index(0, 0).data(Qt::UserRole).toDouble(); };
+        QSignalSpy savedChanges(settings, &UserSettings::headsetcontrolEqualizersChanged);
+
+        QVERIFY(report(-1, 0)); // Unknown is neither preset 0 nor custom.
+        QCOMPARE(bridge->equalizerPreset(), -1);
+        QVERIFY(!bridge->customEqualizerReported());
+        QVERIFY(report(1, 0));
+        QCOMPARE(bridge->equalizerPreset(), 1);
+        QCOMPARE(firstBand(), 6.0); // Known preset curve as the starting point.
+        for (int unmatched : {int(headsetcontrol::EQUALIZER_PRESET_CUSTOM), 3}) {
+            QVERIFY(report(unmatched, 0));
+            QCOMPARE(bridge->equalizerPreset(), -1);
+            QVERIFY(bridge->customEqualizerReported());
+            QVERIFY(!bridge->customEqualizerEnabled()); // Not a curve saved here.
+            QCOMPARE(firstBand(), 0.0); // The current bands are unknown; keep the baseline.
+        }
+        QCOMPARE(savedChanges.size(), 0); // Readings never touch saved preferences.
+
+        // Choosing a preset over an external curve, twice with the same saved entry.
+        bridge->setEqualizerPreset(1);
+        QCOMPARE(bridge->equalizerPreset(), 1);
+        QVERIFY(!bridge->customEqualizerReported());
+        QVERIFY(report(1, 1));
+        QVERIFY(report(headsetcontrol::EQUALIZER_PRESET_CUSTOM, 1));
+        QVERIFY(bridge->customEqualizerReported());
+        bridge->setEqualizerPreset(1);
+        QCOMPARE(savedChanges.size(), 1);
+        QCOMPARE(bridge->equalizerPreset(), 1);
+        QVERIFY(report(headsetcontrol::EQUALIZER_PRESET_CUSTOM, 1)); // An older snapshot cannot settle the newer edit.
+        QCOMPARE(bridge->equalizerPreset(), 1);
+        QVERIFY(report(headsetcontrol::EQUALIZER_PRESET_CUSTOM, 2)); // The write failed; the external curve is still active.
+        QVERIFY(bridge->customEqualizerReported());
+
+        // Custom mode remembers the preset it replaces and survives matching a preset.
+        QVERIFY(report(2, 2));
+        bridge->setCustomEqualizerEnabled(true);
+        QCOMPARE(entry().value("preset").toInt(), 2);
+        QVERIFY(bridge->customEqualizerEnabled());
+        QVERIFY(report(headsetcontrol::EQUALIZER_PRESET_CUSTOM, 3));
+        QVERIFY(bridge->customEqualizerEnabled());
+        bridge->startEqualizerFromPreset(0);
+        QVERIFY(report(0, 4)); // Reads back as Flat because the curves are equal.
+        QVERIFY(bridge->customEqualizerEnabled());
+        QCOMPARE(bridge->equalizerPreset(), 0);
+        bridge->setEqualizerBand("device-a", 0, 3);
+        QVERIFY(report(headsetcontrol::EQUALIZER_PRESET_CUSTOM, 5));
+        QCOMPARE(firstBand(), 3.0);
+
+        // Releasing an unmoved slider is not an edit.
+        const int changes = savedChanges.size();
+        bridge->setEqualizerBand("device-a", 0, 3);
+        QCOMPARE(savedChanges.size(), changes);
+        QVERIFY(report(1, 5)); // A pending edit would hide this reading.
+        QCOMPARE(bridge->equalizerPreset(), 1);
+        QVERIFY(!bridge->customEqualizerEnabled()); // Preset chosen elsewhere; the saved curve is kept.
+        QCOMPARE(entry().value("custom").toBool(), true);
+        QCOMPARE(entry().value("bands").toList().first().toDouble(), 3.0);
+        QCOMPARE(savedChanges.size(), changes);
+        bridge->setCustomEqualizerEnabled(true); // Explicitly restores it.
+        QVERIFY(bridge->customEqualizerEnabled());
+        QCOMPARE(entry().value("bands").toList().first().toDouble(), 3.0);
     }
 
     void audioPolicySaveFailure_data()

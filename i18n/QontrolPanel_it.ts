@@ -915,6 +915,18 @@ Se vuoi supportare il mio lavoro, qualsiasi contributo sarebbe molto apprezzato!
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>11 - Custom equalizer curve</source>
+        <translation>11 - Curva equalizzatore personalizzata</translation>
+    </message>
+    <message>
+        <source>12 - Inactive time disabled</source>
+        <translation>12 - Tempo di inattività disattivato</translation>
+    </message>
+    <message>
+        <source>No device reading yet; showing your saved choice</source>
+        <translation>Nessuna lettura dal dispositivo; viene mostrata la scelta salvata</translation>
+    </message>
+    <message>
         <source>HeadsetControl Test device</source>
         <translation type="unfinished"></translation>
     </message>
@@ -991,12 +1003,28 @@ Se vuoi supportare il mio lavoro, qualsiasi contributo sarebbe molto apprezzato!
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>The headset uses a custom curve that was not set here. Selecting a preset replaces it.</source>
+        <translation>Le cuffie usano una curva personalizzata non impostata qui. Selezionando una preimpostazione verrà sostituita.</translation>
+    </message>
+    <message>
         <source>Set the equalizer preset for your headset</source>
         <translation>Imposta il profilo equalizzatore per le cuffie</translation>
     </message>
     <message>
+        <source>Custom</source>
+        <translation>Personalizzata</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Sconosciuto</translation>
+    </message>
+    <message>
         <source>Custom equalizer</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply your saved curve. The bands show this curve; the headset cannot report its own.</source>
+        <translation>Applica la curva salvata. Le bande mostrano questa curva; le cuffie non possono comunicare la propria.</translation>
     </message>
     <message>
         <source>Save and restore a custom curve for this headset.</source>
@@ -1717,6 +1745,10 @@ Puoi abilitarlo nella scheda Componenti.</translation>
     <message>
         <source>Equalizer Preset</source>
         <translation>Profilo equalizzatore</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Personalizzata</translation>
     </message>
     <message>
         <source>Noise cancelling</source>

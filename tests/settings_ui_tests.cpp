@@ -200,6 +200,7 @@ private slots:
         settings.setValue("chatMixEnabled", false);
         settings.setValue("mediaOverlayPosition", 8);
         settings.setValue("headsetcontrolLightColor", "#12345678");
+        settings.setValue("headsetcontrolInactiveTime", 255);
         settings.sync();
         QCOMPARE(settings.status(), QSettings::NoError);
         QVERIFY(!settings.contains("panelAnimationsEnabled"));
@@ -222,6 +223,7 @@ private slots:
         QCOMPARE(UserSettings::instance()->headsetcontrolAncStartupMode(), -1);
         QCOMPARE(UserSettings::instance()->headsetcontrolAncButtonModes(), -1);
         QCOMPARE(UserSettings::instance()->headsetcontrolLightColor(), QString("#ffffff"));
+        QCOMPARE(UserSettings::instance()->headsetcontrolInactiveTime(), 255);
         qmlRegisterSingletonType<UserSettings>(Module, 1, 0, "UserSettings", UserSettings::create);
         for (const auto* name : {"Card", "CustomScrollView", "CustomComboBox", "LabeledSwitch", "NFSlider"})
             qmlRegisterType(sourceUrl("qml/Common/" + QString::fromLatin1(name) + ".qml"), Module, 1, 0, name);
@@ -289,7 +291,7 @@ private slots:
         QVERIFY(selector);
         auto* headset = m_engine->singletonInstance<QObject*>(m_headsetType);
         QVERIFY(headset->setProperty("testProfile", 3));
-        QCOMPARE(selector->property("count").toInt(), 9);
+        QCOMPARE(selector->property("count").toInt(), 11);
         QCOMPARE(selector->property("currentIndex").toInt(), 2);
         QCOMPARE(selector->property("currentValue").toInt(), 3);
         QVERIFY(edit(selector, "currentIndex", 8, "activated"));
@@ -304,6 +306,11 @@ private slots:
         QCOMPARE(selector->property("currentIndex").toInt(), 6);
         QVERIFY(headset->setProperty("testProfile", 10));
         QCOMPARE(selector->property("currentIndex").toInt(), 8);
+        for (int profile : {11, 12}) {
+            QVERIFY(edit(selector, "currentIndex", profile - 2, "activated"));
+            QCOMPARE(headset->property("testProfile").toInt(), profile);
+            QCOMPARE(selector->property("currentValue").toInt(), profile);
+        }
         QVERIFY(edit(selector, "currentIndex", 0, "activated"));
         QCOMPARE(headset->property("testProfile").toInt(), 1);
     }
@@ -548,6 +555,101 @@ private slots:
         QCOMPARE(slider->property("value").toInt(), 86);
         QVERIFY(headset->setProperty("pendingSidetoneLevel", -1)); // Failed latest write.
         QCOMPARE(slider->property("value").toInt(), 85);
+    }
+
+    void equalizerSelectorDistinguishesCustomAndUnknown()
+    {
+        auto* settings = UserSettings::instance();
+        settings->setHeadsetcontrolEqualizers({});
+        settings->setHeadsetcontrolEqualizerPreset(0);
+        auto* pane = loadPane("HeadsetControlPane");
+        QVERIFY(pane);
+        auto* headset = m_engine->singletonInstance<QObject*>(m_headsetType);
+        auto* selector = findVisualItem(qobject_cast<QQuickItem*>(pane), "equalizerPresetSelector");
+        QVERIFY(selector);
+        const auto shows = [&](int index, const QString& text) {
+            return selector->property("currentIndex").toInt() == index && selector->property("displayText").toString() == text;
+        };
+        QVERIFY(shows(0, "Flat"));
+        QVERIFY(headset->setProperty("canReadEqualizerPreset", true));
+        QVERIFY(headset->setProperty("equalizerPreset", -1)); // No reading yet.
+        QTRY_VERIFY(shows(-1, "Unknown"));
+        QVERIFY(headset->setProperty("customEqualizerReported", true));
+        QTRY_VERIFY(shows(-1, "Custom"));
+        QVERIFY(selector->property("enabled").toBool());
+        auto* card = findObject(pane, "title", "Equalizer Preset");
+        QVERIFY(card);
+        QVERIFY(card->property("description").toString().contains("not set here"));
+        QVERIFY(headset->setProperty("customEqualizerReported", false));
+        QVERIFY(headset->setProperty("equalizerPreset", 2));
+        QTRY_VERIFY(shows(2, "Voice"));
+        QCOMPARE(settings->headsetcontrolEqualizerPreset(), 0); // Readings are not selections.
+        QVERIFY(settings->headsetcontrolEqualizers().isEmpty());
+        QVERIFY(edit(selector, "currentIndex", 1, "activated"));
+        QCOMPARE(settings->headsetcontrolEqualizerPreset(), 1);
+    }
+
+    void readableHeadsetControlsShowHardwareState_data()
+    {
+        QTest::addColumn<QString>("title");
+        QTest::addColumn<QByteArray>("name");
+        QTest::addColumn<QByteArray>("property");
+        QTest::addColumn<QByteArray>("signal");
+        QTest::addColumn<int>("offset"); // Selector index of value zero.
+        QTest::addColumn<int>("saved");
+        QTest::addColumn<int>("reading");
+        QTest::addColumn<int>("edited");
+        QTest::newRow("micVolume") << QString("Microphone volume") << QByteArray("MicVolume") << QByteArray("value")
+            << QByteArray("valueModified") << 0 << 100 << 72 << 40;
+        QTest::newRow("volumeLimiter") << QString("Volume limiter") << QByteArray("VolumeLimiter") << QByteArray("currentIndex")
+            << QByteArray("activated") << 1 << 0 << 1 << 0;
+        QTest::newRow("inactiveTime") << QString("Inactive time (minutes)") << QByteArray("InactiveTime") << QByteArray("value")
+            << QByteArray("wheelChanged") << 0 << 60 << 30 << 45;
+        QTest::newRow("inactiveTimeExtended") << QString("Inactive time (minutes)") << QByteArray("InactiveTime") << QByteArray("value")
+            << QByteArray("wheelChanged") << 0 << 255 << 120 << 119;
+        QTest::newRow("micMuteLedBrightness") << QString("Mic mute LED brightness") << QByteArray("MicMuteLedBrightness")
+            << QByteArray("currentIndex") << QByteArray("activated") << 1 << 3 << 1 << 2;
+    }
+
+    void readableHeadsetControlsShowHardwareState()
+    {
+        QFETCH(QString, title); QFETCH(QByteArray, name); QFETCH(QByteArray, property); QFETCH(QByteArray, signal);
+        QFETCH(int, offset); QFETCH(int, saved); QFETCH(int, reading); QFETCH(int, edited);
+        const QByteArray level = name.left(1).toLower() + name.mid(1) + "Level";
+        const QByteArray setting = "headsetcontrol" + name;
+        auto* settings = UserSettings::instance();
+        QVERIFY(settings->setProperty(setting.constData(), saved));
+        auto* pane = loadPane("HeadsetControlPane");
+        QVERIFY(pane);
+        auto* card = findObject(pane, "title", title);
+        auto* control = editor(pane, title, property.constData());
+        QVERIFY(card && control);
+        auto* headset = m_engine->singletonInstance<QObject*>(m_headsetType);
+        const auto shown = [&] { return control->property(property.constData()).toInt() - offset; };
+        const auto description = [&] { return card->property("description").toString(); };
+        const QString unread = "No device reading yet; showing your saved choice";
+        QCOMPARE(shown(), saved);
+        QVERIFY(description() != unread); // Write-only headsets are unchanged.
+        QVERIFY(headset->setProperty(("canRead" + name).constData(), true));
+        QTRY_COMPARE(description(), unread);
+        QCOMPARE(shown(), saved);
+        for (int value : {reading, 0, reading}) {
+            QVERIFY(headset->setProperty(level.constData(), value));
+            QTRY_COMPARE(shown(), value);
+            QVERIFY(description() != unread);
+        }
+        QCOMPARE(headset->property("settingWriteCount").toInt(), 0); // Showing readings never edits.
+        QCOMPARE(settings->property(setting.constData()).toInt(), saved);
+        QVERIFY(edit(control, property.constData(), edited + offset, signal));
+        QCOMPARE(headset->property("settingWriteCount").toInt(), 1);
+        QCOMPARE(settings->property(setting.constData()).toInt(), edited);
+        QSettings persisted(m_preferencesPath, QSettings::IniFormat);
+        QCOMPARE(persisted.value(setting.constData()).toInt(), edited);
+        QVERIFY(headset->setProperty(level.constData(), reading)); // The binding survives an edit.
+        QTRY_COMPARE(shown(), reading);
+        QVERIFY(headset->setProperty(level.constData(), -1));
+        QTRY_COMPARE(shown(), edited);
+        QCOMPARE(headset->property("settingWriteCount").toInt(), 1);
     }
 
     void headsetVolumeSliderShowsReadingsAndSavedChoices()

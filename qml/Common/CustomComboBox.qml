@@ -16,7 +16,8 @@ ComboBox {
                 return ""
             }
 
-            let longestText = ""
+            // Placeholder text such as "Custom" is not part of the model.
+            let longestText = control.displayText
             for (let i = 0; i < control.model.length; i++) {
                 let itemText = control.model[i]
                 if (typeof itemText === "object") {

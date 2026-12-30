@@ -10,6 +10,45 @@
 
 HeadsetControlBridge* HeadsetControlBridge::m_instance = nullptr;
 
+namespace
+{
+    // Saved counterparts of the settings some headsets can report. The bounds
+    // match UserSettings, so an out-of-range edit compares equal to its saved value.
+    struct SavedSetting
+    {
+        QString key;
+        int minimum;
+        int maximum;
+        int (UserSettings::*value)() const;
+        void (UserSettings::*save)(int);
+        void (UserSettings::*changed)();
+    };
+
+    const QList<SavedSetting>& savedSettings()
+    {
+        static const QList<SavedSetting> settings{
+            {"micVolume", -1, 128, &UserSettings::headsetcontrolMicVolume,
+             &UserSettings::setHeadsetcontrolMicVolume, &UserSettings::headsetcontrolMicVolumeChanged},
+            {"volumeLimiter", -1, 1, &UserSettings::headsetcontrolVolumeLimiter,
+             &UserSettings::setHeadsetcontrolVolumeLimiter, &UserSettings::headsetcontrolVolumeLimiterChanged},
+            {"inactiveTime", 0, UserSettings::kMaxHeadsetcontrolInactiveTime, &UserSettings::headsetcontrolInactiveTime,
+             &UserSettings::setHeadsetcontrolInactiveTime, &UserSettings::headsetcontrolInactiveTimeChanged},
+            {"micMuteLedBrightness", -1, 3, &UserSettings::headsetcontrolMicMuteLedBrightness,
+             &UserSettings::setHeadsetcontrolMicMuteLedBrightness, &UserSettings::headsetcontrolMicMuteLedBrightnessChanged},
+        };
+        return settings;
+    }
+
+    const SavedSetting* savedSetting(const QString& key)
+    {
+        for (const auto& setting : savedSettings()) {
+            if (setting.key == key)
+                return &setting;
+        }
+        return nullptr;
+    }
+}
+
 HeadsetControlBridge::HeadsetControlBridge(QObject *parent)
     : QObject(parent)
 {
@@ -31,10 +70,7 @@ HeadsetControlBridge::HeadsetControlBridge(QObject *parent)
     connect(settings, &UserSettings::headsetcontrolLightColorChanged, this, &HeadsetControlBridge::syncDesiredSettings);
     connect(settings, &UserSettings::headsetcontrolBluetoothCallVolumeChanged, this, &HeadsetControlBridge::syncDesiredSettings);
     connect(settings, &UserSettings::headsetcontrolBluetoothWhenPoweredOnChanged, this, &HeadsetControlBridge::syncDesiredSettings);
-    connect(settings, &UserSettings::headsetcontrolMicMuteLedBrightnessChanged, this, &HeadsetControlBridge::syncDesiredSettings);
-    connect(settings, &UserSettings::headsetcontrolVolumeLimiterChanged, this, &HeadsetControlBridge::syncDesiredSettings);
     connect(settings, &UserSettings::headsetcontrolNoiseFilterChanged, this, &HeadsetControlBridge::syncDesiredSettings);
-    connect(settings, &UserSettings::headsetcontrolMicVolumeChanged, this, &HeadsetControlBridge::syncDesiredSettings);
     connect(settings, &UserSettings::headsetcontrolAncButtonModesChanged, this, &HeadsetControlBridge::syncDesiredSettings);
     connect(settings, &UserSettings::headsetcontrolAncStartupModeChanged, this, &HeadsetControlBridge::syncDesiredSettings);
     connect(settings, &UserSettings::headsetcontrolAncChanged, this, &HeadsetControlBridge::syncDesiredSettings);
@@ -60,8 +96,13 @@ HeadsetControlBridge::HeadsetControlBridge(QObject *parent)
             return;
         requestHeadsetVolume(settings->headsetcontrolHeadsetVolume());
     });
-    connect(settings, &UserSettings::headsetcontrolInactiveTimeChanged, this,
-            &HeadsetControlBridge::syncDesiredSettings);
+    for (const auto& setting : savedSettings()) {
+        connect(settings, setting.changed, this, [this, settings, setting] {
+            if (!m_adoptingSetting)
+                requestSetting(setting.key, (settings->*setting.value)());
+            emit settingReadbacksChanged(); // The saved value is the fallback.
+        });
+    }
     connect(settings, &UserSettings::headsetcontrolFetchRateChanged, this,
             [this] { setFetchRate(UserSettings::instance()->headsetcontrolFetchRate()); });
     connectToMonitor();
@@ -115,15 +156,18 @@ void HeadsetControlBridge::connectToMonitor()
                 QScopedValueRollback<bool> adopting(m_adoptingHeadsetVolume, true);
                 UserSettings::instance()->setHeadsetcontrolHeadsetVolume(value);
             });
+    connect(m_monitor, &HeadsetControlMonitor::settingAdopted, this, &HeadsetControlBridge::adoptSetting);
     m_thread->start();
     QMetaObject::invokeMethod(
         m_monitor, [monitor = m_monitor] { emit monitor->snapshotReady(monitor->snapshot()); }, Qt::QueuedConnection);
     const int savedSidetone = UserSettings::instance()->headsetcontrolSidetone();
     const auto switches = UserSettings::instance()->headsetcontrolSidetoneSwitches();
     const int savedHeadsetVolume = UserSettings::instance()->headsetcontrolHeadsetVolume();
-    QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, savedSidetone, switches, savedHeadsetVolume] {
-        monitor->setDesiredSettings({{"sidetone", savedSidetone}, {"sidetoneSwitches", switches},
-                                     {"headsetVolume", savedHeadsetVolume}});
+    QVariantMap restored{{"sidetone", savedSidetone}, {"sidetoneSwitches", switches}, {"headsetVolume", savedHeadsetVolume}};
+    for (const auto& setting : savedSettings())
+        restored.insert(setting.key, (UserSettings::instance()->*setting.value)());
+    QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, restored] {
+        monitor->setDesiredSettings(restored);
     }, Qt::QueuedConnection);
     syncDesiredSettings();
     setFetchRate(UserSettings::instance()->headsetcontrolFetchRate());
@@ -156,22 +200,20 @@ void HeadsetControlBridge::syncDesiredSettings()
     if (!m_monitor)
         return;
     auto* settings = UserSettings::instance();
+    // Omits settings with their own edit and adoption path, so an unrelated change
+    // cannot reintroduce a stale value.
     const QVariantMap desired{{"lights", settings->headsetcontrolLights()},
                               {"lightColor", settings->headsetcontrolLightColor()},
                               {"rotateToMute", settings->headsetcontrolRotateToMute()},
                               {"voicePrompts", settings->headsetcontrolVoicePrompts()},
                               {"equalizerPreset", settings->headsetcontrolEqualizerPreset()},
                               {"equalizers", settings->headsetcontrolEqualizers()},
-                              {"micVolume", settings->headsetcontrolMicVolume()},
                               {"ancButtonModes", settings->headsetcontrolAncButtonModes()},
                               {"ancStartupMode", settings->headsetcontrolAncStartupMode()},
                               {"anc", settings->headsetcontrolAnc()},
                               {"noiseFilter", settings->headsetcontrolNoiseFilter()},
-                              {"volumeLimiter", settings->headsetcontrolVolumeLimiter()},
-                              {"micMuteLedBrightness", settings->headsetcontrolMicMuteLedBrightness()},
                               {"bluetoothWhenPoweredOn", settings->headsetcontrolBluetoothWhenPoweredOn()},
-                              {"bluetoothCallVolume", settings->headsetcontrolBluetoothCallVolume()},
-                              {"inactiveTime", settings->headsetcontrolInactiveTime()}};
+                              {"bluetoothCallVolume", settings->headsetcontrolBluetoothCallVolume()}};
     QMetaObject::invokeMethod(
         m_monitor, [monitor = m_monitor, desired] { monitor->setDesiredSettings(desired); }, Qt::QueuedConnection);
 }
@@ -238,12 +280,34 @@ bool HeadsetControlBridge::hasEqualizerPresetCurves() const
 
 bool HeadsetControlBridge::customEqualizerEnabled() const
 {
-    return equalizerEntry().value("custom").toBool();
+    const auto entry = equalizerEntry();
+    if (!entry.value("custom").toBool())
+        return false;
+    if (!canReadEqualizerPreset() || m_equalizerEditPending)
+        return true;
+    const int reported = equalizerPreset();
+    if (reported < 0)
+        return true;
+    // The headset reports a preset instead of the saved curve, unless that curve
+    // equals the preset: an edited curve can pass through one, such as Flat.
+    const auto& layout = m_cachedState.equalizerLayout;
+    const auto curve = HeadsetEqualizer::clamp(entry.value("bands").toList(), layout);
+    return !curve.isEmpty()
+        && curve == HeadsetEqualizer::clamp(m_cachedState.equalizerPresetCurves.value(reported).toList(), layout);
+}
+
+bool HeadsetControlBridge::customEqualizerReported() const
+{
+    return canReadEqualizerPreset() && !m_equalizerEditPending
+        && m_cachedState.activeEqualizerPreset >= 0 && equalizerPreset() < 0;
 }
 
 int HeadsetControlBridge::equalizerPreset() const
 {
-    return equalizerEntry().value("preset").toInt();
+    if (!canReadEqualizerPreset() || m_equalizerEditPending)
+        return equalizerEntry().value("preset").toInt();
+    const int reported = m_cachedState.activeEqualizerPreset;
+    return reported != headsetcontrol::EQUALIZER_PRESET_CUSTOM && reported < equalizerPresetNames().size() ? reported : -1;
 }
 
 QVariantList HeadsetControlBridge::equalizerCurve() const
@@ -271,6 +335,18 @@ void HeadsetControlBridge::saveEqualizerEntry(const QVariantMap& entry)
     auto entries = settings->headsetcontrolEqualizers();
     entries[activeDeviceKey()] = entry;
     settings->setHeadsetcontrolEqualizers(entries);
+    if (!m_monitor || !canReadEqualizerPreset())
+        return; // Write-only headsets follow the saved entry.
+    // Selecting the saved entry again is still an edit when the hardware differs.
+    const auto accepted = HeadsetEqualizer::stored(entries);
+    if (!accepted || settings->headsetcontrolEqualizers() != *accepted)
+        return;
+    const quint64 revision = ++m_equalizerRequestRevision;
+    m_equalizerEditPending = true;
+    updateEqualizerModel();
+    QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, entry, revision, key = activeDeviceKey()] {
+        monitor->editEqualizer(entry, revision, key);
+    }, Qt::QueuedConnection);
 }
 
 void HeadsetControlBridge::setCustomEqualizerEnabled(bool enabled)
@@ -283,6 +359,9 @@ void HeadsetControlBridge::setCustomEqualizerEnabled(bool enabled)
         if (curve.isEmpty())
             return;
         entry["bands"] = curve;
+        // Turning the curve off again returns to the preset it replaced.
+        if (equalizerPreset() >= 0)
+            entry["preset"] = equalizerPreset();
     }
     entry["custom"] = enabled;
     saveEqualizerEntry(entry);
@@ -303,12 +382,14 @@ void HeadsetControlBridge::setEqualizerBand(const QString& deviceKey, int band, 
 {
     if (deviceKey != activeDeviceKey() || !hasEqualizerCapability() || !std::isfinite(value))
         return;
-    auto curve = equalizerCurve();
+    const auto current = equalizerCurve();
+    auto curve = current;
     if (band < 0 || band >= curve.size())
         return;
     curve[band] = value;
     curve = HeadsetEqualizer::clamp(curve, m_cachedState.equalizerLayout);
-    if (curve.isEmpty())
+    // Releasing an unmoved slider must not replace a curve set outside the app.
+    if (curve.isEmpty() || (customEqualizerEnabled() && curve == current))
         return;
     auto entry = equalizerEntry();
     entry["custom"] = true;
@@ -343,6 +424,51 @@ void HeadsetControlBridge::requestHeadsetVolume(int value)
     QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, value, revision] {
         monitor->setHeadsetVolume(value, revision);
     }, Qt::QueuedConnection);
+}
+
+int HeadsetControlBridge::settingValue(const QString& key) const
+{
+    if (const auto pending = m_pendingSettings.constFind(key); pending != m_pendingSettings.cend())
+        return *pending;
+    if (const int level = readback(key).level; level >= 0)
+        return level;
+    const auto* setting = savedSetting(key);
+    return setting ? (UserSettings::instance()->*setting->value)() : -1;
+}
+
+void HeadsetControlBridge::editSetting(const QString& key, int value)
+{
+    const auto* setting = savedSetting(key);
+    if (!setting)
+        return;
+    auto* settings = UserSettings::instance();
+    value = qBound(setting->minimum, value, setting->maximum);
+    const int previous = (settings->*setting->value)();
+    (settings->*setting->save)(value);
+    // A deliberate same-value edit still retries after an adoption or failed write.
+    if (previous == value)
+        requestSetting(key, value);
+}
+
+void HeadsetControlBridge::requestSetting(const QString& key, int value)
+{
+    if (!m_monitor)
+        return;
+    const quint64 revision = ++m_settingRequestRevisions[key];
+    m_pendingSettings.insert(key, value);
+    emit settingReadbacksChanged();
+    QMetaObject::invokeMethod(m_monitor, [monitor = m_monitor, key, value, revision, device = activeDeviceKey()] {
+        monitor->editSetting(key, value, revision, device);
+    }, Qt::QueuedConnection);
+}
+
+void HeadsetControlBridge::adoptSetting(const QString& key, int value, quint64 revision)
+{
+    const auto* setting = savedSetting(key);
+    if (!setting || revision < m_settingRequestRevisions.value(key))
+        return;
+    QScopedValueRollback<bool> adopting(m_adoptingSetting, true);
+    (UserSettings::instance()->*setting->save)(value);
 }
 
 void HeadsetControlBridge::adoptSidetone(int value, quint64 revision, const QString& switchKey)
@@ -414,7 +540,7 @@ void HeadsetControlBridge::setAncButtonModes(int value)
 
 void HeadsetControlBridge::setMicVolume(int value)
 {
-    UserSettings::instance()->setHeadsetcontrolMicVolume(value);
+    editSetting("micVolume", value);
 }
 
 void HeadsetControlBridge::setNoiseFilter(int value)
@@ -424,12 +550,12 @@ void HeadsetControlBridge::setNoiseFilter(int value)
 
 void HeadsetControlBridge::setVolumeLimiter(int value)
 {
-    UserSettings::instance()->setHeadsetcontrolVolumeLimiter(value);
+    editSetting("volumeLimiter", value);
 }
 
 void HeadsetControlBridge::setMicMuteLedBrightness(int value)
 {
-    UserSettings::instance()->setHeadsetcontrolMicMuteLedBrightness(value);
+    editSetting("micMuteLedBrightness", value);
 }
 
 void HeadsetControlBridge::setBluetoothWhenPoweredOn(int value)
@@ -444,7 +570,7 @@ void HeadsetControlBridge::setBluetoothCallVolume(int value)
 
 void HeadsetControlBridge::setInactiveTime(int value)
 {
-    UserSettings::instance()->setHeadsetcontrolInactiveTime(value);
+    editSetting("inactiveTime", value);
 }
 
 void HeadsetControlBridge::refreshNow()
@@ -679,7 +805,14 @@ void HeadsetControlBridge::applyState(const HeadsetControlState& state)
 {
     const HeadsetControlState previous = m_cachedState;
     m_cachedState = state;
-    if (previous.activeDeviceKey != state.activeDeviceKey
+    const bool equalizerSettled = m_equalizerEditPending
+        && state.equalizerRequestRevision >= m_equalizerRequestRevision;
+    if (equalizerSettled)
+        m_equalizerEditPending = false;
+    if (equalizerSettled || previous.activeDeviceKey != state.activeDeviceKey
+        || previous.canReadEqualizerPreset != state.canReadEqualizerPreset
+        || previous.activeEqualizerPreset != state.activeEqualizerPreset
+        || previous.equalizerPresetNames != state.equalizerPresetNames
         || previous.hasEqualizerCapability != state.hasEqualizerCapability
         || previous.equalizerLayout != state.equalizerLayout
         || previous.equalizerPresetCurves != state.equalizerPresetCurves)
@@ -699,6 +832,13 @@ void HeadsetControlBridge::applyState(const HeadsetControlState& state)
         m_pendingHeadsetVolumeLevel = -1;
         emit pendingHeadsetVolumeLevelChanged();
     }
+
+    const auto settledSettings = m_pendingSettings.removeIf([&](const auto& pending) {
+        return state.settingReadbacks.value(pending.key()).requestRevision
+            >= m_settingRequestRevisions.value(pending.key());
+    });
+    if (settledSettings > 0 || previous.settingReadbacks != state.settingReadbacks)
+        emit settingReadbacksChanged();
 
     const bool capabilitiesChangedNow =
         sidetoneChanged ||

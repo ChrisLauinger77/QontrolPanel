@@ -914,6 +914,18 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>11 - Custom equalizer curve</source>
+        <translation>11 - Krivulja izenačevalnika po meri</translation>
+    </message>
+    <message>
+        <source>12 - Inactive time disabled</source>
+        <translation>12 - Čas nedejavnosti onemogočen</translation>
+    </message>
+    <message>
+        <source>No device reading yet; showing your saved choice</source>
+        <translation>Naprava še ni sporočila vrednosti; prikazana je vaša shranjena izbira</translation>
+    </message>
+    <message>
         <source>HeadsetControl Test device</source>
         <translation type="unfinished"></translation>
     </message>
@@ -990,12 +1002,28 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>The headset uses a custom curve that was not set here. Selecting a preset replaces it.</source>
+        <translation>Slušalke uporabljajo krivuljo po meri, ki ni bila nastavljena tukaj. Izbira prednastavitve jo zamenja.</translation>
+    </message>
+    <message>
         <source>Set the equalizer preset for your headset</source>
         <translation>Nastavite prednastavitev izenačevalnika za slušalke</translation>
     </message>
     <message>
+        <source>Custom</source>
+        <translation>Po meri</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Neznano</translation>
+    </message>
+    <message>
         <source>Custom equalizer</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply your saved curve. The bands show this curve; the headset cannot report its own.</source>
+        <translation>Uporabi shranjeno krivuljo. Pasovi prikazujejo to krivuljo; slušalke svoje ne morejo sporočiti.</translation>
     </message>
     <message>
         <source>Save and restore a custom curve for this headset.</source>
@@ -1716,6 +1744,10 @@ Omogočite ga lahko na zavihku Komponente.</translation>
     <message>
         <source>Equalizer Preset</source>
         <translation>Prednastavitev izenačevalnika</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Po meri</translation>
     </message>
     <message>
         <source>Noise cancelling</source>

@@ -2,18 +2,48 @@
 #include "logmanager.h"
 #include "headsetlevelpolicy.h"
 #include <QRegularExpression>
+#include <array>
 
 namespace
 {
     constexpr int kDisconnectedFetchIntervalMs = 60000;
     constexpr int kMinimumFetchIntervalMs = 60000;
     constexpr int kMaxSettingAttempts = 3;
+
+    struct ReadableSetting
+    {
+        QString key;
+        capabilities capability;
+        int maximum;
+    };
+
+    // Settings shared by all headsets. Hardware is authoritative where canRead()
+    // reports them; the saved value is restored everywhere else.
+    const std::array<ReadableSetting, 4>& readableSettings()
+    {
+        static const std::array<ReadableSetting, 4> settings{{
+            {"micVolume", CAP_MICROPHONE_VOLUME, 128},
+            {"volumeLimiter", CAP_VOLUME_LIMITER, 1},
+            {"inactiveTime", CAP_INACTIVE_TIME, 255},
+            {"micMuteLedBrightness", CAP_MICROPHONE_MUTE_LED_BRIGHTNESS, 3},
+        }};
+        return settings;
+    }
+
+    headsetcontrol::Result<int> levelInRange(int value, int minimum, int maximum)
+    {
+        if (value < minimum || value > maximum)
+            return headsetcontrol::DeviceError::protocolError(
+                QString("Value %1 is outside %2-%3").arg(value).arg(minimum).arg(maximum).toStdString());
+        return value;
+    }
 }
 
 HeadsetControlMonitor::HeadsetControlMonitor(QObject *parent, HeadsetDiscovery discover,
-    EqualizerInfoReader readEqualizerInfo, SidetoneModeReader readSidetoneMode, DeviceKeyReader readDeviceKey)
+    EqualizerInfoReader readEqualizerInfo, SidetoneModeReader readSidetoneMode, DeviceKeyReader readDeviceKey,
+    SettingReader readSetting)
     : QObject(parent), m_discoverHeadsets(std::move(discover)), m_readEqualizerInfo(std::move(readEqualizerInfo)), m_readSidetoneMode(std::move(readSidetoneMode)),
-      m_readDeviceKey(std::move(readDeviceKey)), m_fetchTimer(new QTimer(this)), m_isMonitoring(false), m_fetchIntervalMs(30000), m_hasSidetoneCapability(false), m_hasLightsCapability(false), m_hasLightColorCapability(false), m_hasRotateToMuteCapability(false), m_hasChatMixCapability(false), m_hasVoicePromptsCapability(false), m_hasEqualizerPresetsCapability(false), m_hasInactiveTimeCapability(false), m_deviceName(""), m_batteryStatus("BATTERY_UNAVAILABLE"), m_batteryLevel(-1), m_chatMix(-1), m_anyDeviceFound(false), m_isFetching(false), m_activeHeadsetIndex(-1), m_activeHeadsetSettingsKey(""), m_testModeEnabled(false), m_testProfile(3)
+      m_readDeviceKey(std::move(readDeviceKey)), m_readSetting(std::move(readSetting)), m_fetchTimer(new QTimer(this)), m_isMonitoring(false), m_fetchIntervalMs(30000), m_hasSidetoneCapability(false), m_hasLightsCapability(false), m_hasLightColorCapability(false), m_hasRotateToMuteCapability(false), m_hasChatMixCapability(false), m_hasVoicePromptsCapability(false), m_hasEqualizerPresetsCapability(false), m_hasInactiveTimeCapability(false), m_deviceName(""), m_batteryStatus("BATTERY_UNAVAILABLE"), m_batteryLevel(-1), m_chatMix(-1), m_anyDeviceFound(false), m_isFetching(false), m_activeHeadsetIndex(-1), m_activeHeadsetSettingsKey(""), m_testModeEnabled(false), m_testProfile(3)
 {
     LOG_INFO("HeadsetControlManager",
              QString("HeadsetControlMonitor initialized - HeadsetControl library version: %1")
@@ -21,6 +51,8 @@ HeadsetControlMonitor::HeadsetControlMonitor(QObject *parent, HeadsetDiscovery d
 
     qRegisterMetaType<HeadsetControlState>();
     qRegisterMetaType<QList<HeadsetControlDevice>>();
+    for (const auto& setting : readableSettings())
+        m_settingReadbacks.insert(setting.key, {});
     m_fetchTimer->setInterval(m_fetchIntervalMs);
     m_fetchTimer->setSingleShot(true);
 
@@ -67,6 +99,8 @@ void HeadsetControlMonitor::stopMonitoring()
     m_isMonitoring = false;
     m_fetchTimer->stop();
     finishSidetoneEdit();
+    m_settingEdits.clear();
+    m_equalizerEdit.reset();
 
     clearDeviceState();
     emit operationErrorChanged({});
@@ -171,11 +205,86 @@ void HeadsetControlMonitor::setSidetone(int value, quint64 requestRevision, cons
     emit snapshotReady(snapshot());
 }
 
-void HeadsetControlMonitor::setInactiveTime(int value)
+bool HeadsetControlMonitor::acceptsEditFor(const QString& deviceKey)
 {
-    auto desired = m_desiredSettings;
-    desired["inactiveTime"] = value;
-    setDesiredSettings(desired);
+    // An edit made just before a disconnect waits for the same headset. One that
+    // arrives after another headset took over must never reach that headset.
+    return m_isMonitoring && !deviceKey.isEmpty()
+        && (!activeHeadset() || deviceKey == m_activeHeadsetSettingsKey);
+}
+
+void HeadsetControlMonitor::editSetting(const QString& key, int value, quint64 requestRevision, const QString& deviceKey)
+{
+    if (!m_settingReadbacks.contains(key))
+        return;
+    m_settingReadbacks[key].requestRevision = requestRevision;
+    m_settingEdits.remove(key);
+    m_settingAttempts.remove(key);
+    m_desiredSettings[key] = value;
+    if (value < 0) {
+        m_appliedSettings.remove(key);
+    } else if (acceptsEditFor(deviceKey)) {
+        m_settingEdits.insert(key, deviceKey);
+    } else if (m_settingReadbacks[key].readable) {
+        // Let the next reading replace the preference saved for another headset.
+        m_appliedSettings.remove(key);
+        LOG_WARN("HeadsetControlManager", key + ": edit was saved but not applied because the headset changed");
+    }
+    applyPendingSettings();
+    emit snapshotReady(snapshot());
+}
+
+void HeadsetControlMonitor::editEqualizer(const QVariantMap& entry, quint64 requestRevision, const QString& deviceKey)
+{
+    m_equalizerEdit.reset();
+    if (!acceptsEditFor(deviceKey)) {
+        LOG_WARN("HeadsetControlManager", "equalizer: edit was saved but not applied because the headset changed");
+    } else if (!activeHeadset() || m_canReadEqualizerPreset) {
+        // The hardware may have changed since the last write, so a repeated
+        // selection still writes. Write-only headsets follow the saved entry.
+        m_equalizerEdit = EqualizerEdit{deviceKey, entry};
+        m_appliedSettings.remove("equalizer");
+        m_settingAttempts.remove("equalizer");
+        m_settingAttempts.remove("equalizerBootstrap");
+        applyPendingSettings();
+    }
+    // Settle the UI once the command has finished, not on its intermediate snapshots.
+    m_equalizerRequestRevision = requestRevision;
+    emit snapshotReady(snapshot());
+}
+
+headsetcontrol::Result<int> HeadsetControlMonitor::readHardwareSetting(headsetcontrol::Headset& headset, capabilities capability)
+{
+    switch (capability)
+    {
+    case CAP_MICROPHONE_VOLUME:
+        if (const auto result = headset.getMicVolume())
+            return levelInRange(result->volume, result->min_volume, result->max_volume);
+        else
+            return result.error();
+    case CAP_VOLUME_LIMITER:
+        if (const auto result = headset.getVolumeLimiter())
+            return result->enabled ? 1 : 0;
+        else
+            return result.error();
+    case CAP_INACTIVE_TIME:
+        if (const auto result = headset.getInactiveTime())
+            return levelInRange(result->minutes, result->min_minutes, result->max_minutes);
+        else
+            return result.error();
+    case CAP_MICROPHONE_MUTE_LED_BRIGHTNESS:
+        if (const auto result = headset.getMicMuteLedBrightness())
+            return levelInRange(result->brightness, result->min_brightness, result->max_brightness);
+        else
+            return result.error();
+    case CAP_EQUALIZER_PRESET:
+        if (const auto result = headset.getEqualizerPreset())
+            return int(result->preset); // Includes EQUALIZER_PRESET_CUSTOM.
+        else
+            return result.error();
+    default:
+        return headsetcontrol::DeviceError::notSupported("Setting has no read-back");
+    }
 }
 
 void HeadsetControlMonitor::fetchHeadsetInfo()
@@ -402,6 +511,26 @@ void HeadsetControlMonitor::updateDeviceCache()
                     : QString("Failed to read headset volume: %1").arg(QString::fromStdString(volume.error().fullMessage())));
         }
 
+        const auto readSetting = [&](const QString& key, capabilities capability, int maximum) {
+            if (!deviceReachable || !headset.canRead(capability))
+                return -1;
+            auto reading = m_readSetting(headset, capability);
+            if (reading)
+                reading = levelInRange(*reading, 0, maximum);
+            if (reading)
+                return *reading;
+            LOG_WARN("HeadsetControlManager", QString("Failed to read %1: %2")
+                .arg(key, QString::fromStdString(reading.error().fullMessage())));
+            return -1;
+        };
+        for (const auto& setting : readableSettings())
+        {
+            const int level = readSetting(setting.key, setting.capability, setting.maximum);
+            if (level >= 0)
+                device.settingLevels.insert(setting.key, level);
+        }
+        device.equalizerPreset = readSetting("equalizerPreset", CAP_EQUALIZER_PRESET, headsetcontrol::EQUALIZER_PRESET_CUSTOM);
+
         // Opening a device can refine its product name (e.g. a paired Jabra headset).
         // Read the names after the battery and ChatMix queries have opened it.
         const auto vendorName = headset.vendorName();
@@ -438,6 +567,7 @@ void HeadsetControlMonitor::updateDeviceCache()
     updateCapabilities();
     updateSidetoneFromDevice();
     updateHeadsetVolumeFromDevice();
+    updateSettingsFromDevice();
     applyPendingSettings();
 
     // Update bridge battery info from the first device
@@ -595,6 +725,9 @@ void HeadsetControlMonitor::updateCapabilities()
                      .arg(getCapabilityList(headset).join(", ")));
     }
 
+    for (const auto& setting : readableSettings())
+        m_settingReadbacks[setting.key].readable = activeHeadset() && activeHeadset()->canRead(setting.capability);
+    m_canReadEqualizerPreset = activeHeadset() && activeHeadset()->canRead(CAP_EQUALIZER_PRESET);
     m_hasEqualizerCapability = activeHeadset() && activeHeadset()->supports(CAP_EQUALIZER);
     m_equalizerPresetCurves = newEqualizerPresetCurves;
     updateEqualizerInfo();
@@ -794,6 +927,35 @@ void HeadsetControlMonitor::updateHeadsetVolumeFromDevice()
     }
 }
 
+void HeadsetControlMonitor::updateSettingsFromDevice()
+{
+    const bool active = activeHeadset() != nullptr;
+    const HeadsetControlDevice device = active ? m_cachedDevices.at(m_activeHeadsetIndex) : HeadsetControlDevice{};
+    // Presentation state only: saved equalizer selections are never adopted or
+    // replaced, and a custom curve carries no band values to adopt.
+    m_activeEqualizerPreset = device.equalizerPreset;
+    for (const auto& setting : readableSettings())
+    {
+        const QString& key = setting.key;
+        const int observed = device.settingLevels.value(key, -1);
+        m_settingReadbacks[key].level = observed;
+        if (observed < 0)
+            continue;
+        if (m_settingEdits.value(key) == m_activeHeadsetSettingsKey) {
+            // applyPendingSettings settles a matching baseline without a write.
+            m_appliedSettings[key] = observed;
+            continue;
+        }
+        // A reading from another headset replaces an edit still waiting for its own.
+        if (m_settingEdits.remove(key) || observed != m_appliedSettings.value(key, -1).toInt()) {
+            m_desiredSettings[key] = observed;
+            m_appliedSettings[key] = observed;
+            m_settingAttempts.remove(key);
+            emit settingAdopted(key, observed, m_settingReadbacks[key].requestRevision);
+        }
+    }
+}
+
 void HeadsetControlMonitor::setDesiredSettings(const QVariantMap& settings)
 {
     for (auto it = settings.cbegin(); it != settings.cend(); ++it)
@@ -829,6 +991,11 @@ void HeadsetControlMonitor::applyPendingSettings()
     const bool targetedEdit = sidetoneEditTargetsActiveDevice();
     const int sidetone = targetedEdit ? m_pendingSidetone->level : savedSidetone();
     QStringList errors;
+    // Restoration on another write-only headset must not complete an edit.
+    auto finishSettingEdit = [&](const QString& key) {
+        if (m_settingEdits.value(key) == m_activeHeadsetSettingsKey)
+            m_settingEdits.remove(key);
+    };
     auto apply = [&](const QString& key, bool supported, auto writeValue) {
         if (!supported)
             return;
@@ -841,6 +1008,7 @@ void HeadsetControlMonitor::applyPendingSettings()
                 m_settingAttempts.remove(key);
                 finishSidetoneEdit();
             }
+            finishSettingEdit(key);
             return;
         }
         if (m_settingAttempts.value(key) >= kMaxSettingAttempts)
@@ -868,6 +1036,11 @@ void HeadsetControlMonitor::applyPendingSettings()
                 if (key == "sidetone")
                 {
                     emit sidetoneLevelChanged();
+                    emit snapshotReady(snapshot());
+                }
+                if (m_settingReadbacks.contains(key))
+                {
+                    finishSettingEdit(key);
                     emit snapshotReady(snapshot());
                 }
         }
@@ -926,11 +1099,17 @@ void HeadsetControlMonitor::applyPendingSettings()
         m_appliedSettings.remove("sidetone");
         errors.append("sidetone: retry limit reached");
     }
-    const auto entry = m_desiredSettings.value("equalizers").toMap().value(m_activeHeadsetSettingsKey).toMap();
-    const bool custom = entry.value("custom", false).toBool() && m_hasEqualizerCapability;
+    // Headsets that report their preset keep whatever is active, including a curve
+    // set elsewhere. Only an explicit edit for this headset writes to them.
+    const bool equalizerEdit = m_canReadEqualizerPreset && m_equalizerEdit
+        && m_equalizerEdit->deviceKey == m_activeHeadsetSettingsKey;
+    const bool writeEqualizer = equalizerEdit || !m_canReadEqualizerPreset;
+    const auto entry = equalizerEdit ? m_equalizerEdit->entry
+        : m_desiredSettings.value("equalizers").toMap().value(m_activeHeadsetSettingsKey).toMap();
+    const bool custom = writeEqualizer && entry.value("custom", false).toBool() && m_hasEqualizerCapability;
     const int preset = qBound(0, entry.value("preset", m_desiredSettings.value("equalizerPreset", 0)).toInt(),
                              qMax(0, int(m_equalizerPresetNames.size()) - 1));
-    const bool canSetPreset = m_hasEqualizerPresetsCapability && !m_equalizerPresetNames.isEmpty()
+    const bool canSetPreset = writeEqualizer && m_hasEqualizerPresetsCapability && !m_equalizerPresetNames.isEmpty()
         && (entry.contains("preset") || m_desiredSettings.contains("equalizerPreset"));
     auto stageEqualizer = [&](const QString& key, const QVariant& value) {
         if (m_desiredSettings.value(key) != value)
@@ -943,6 +1122,8 @@ void HeadsetControlMonitor::applyPendingSettings()
             // A preset replaces the hardware curve. In particular, a metadata
             // bootstrap must not leave an earlier custom curve acknowledged.
             m_appliedSettings.remove("equalizer");
+            if (m_canReadEqualizerPreset)
+                m_activeEqualizerPreset = result->preset;
             emit equalizerApplied(false);
         }
         // PRO X 2 learns its layout during an EQ command. Read it on the same
@@ -977,22 +1158,62 @@ void HeadsetControlMonitor::applyPendingSettings()
         for (const auto& band : curve)
             bands.push_back(static_cast<float>(band.toDouble()));
         const auto result = headset->setEqualizer(EqualizerSettings(std::move(bands)));
-        if (result)
+        if (result) {
+            if (m_canReadEqualizerPreset)
+                m_activeEqualizerPreset = headsetcontrol::EQUALIZER_PRESET_CUSTOM;
             emit equalizerApplied(true);
+        }
         return result;
     });
     if (custom && !canWriteCurve && m_appliedSettings.value("equalizer") != m_desiredSettings.value("equalizer"))
         errors.append("equalizerCurve: current headset layout is unavailable or incompatible with the saved curve");
-    apply("inactiveTime", m_hasInactiveTimeCapability && m_desiredSettings.value("inactiveTime", -1).toInt() >= 0,
-          [&](const QVariant& v) { return headset->setInactiveTime(static_cast<uint8_t>(qBound(0, v.toInt(), 255))); });
-    apply("micVolume", m_hasMicVolumeCapability && m_desiredSettings.value("micVolume", -1).toInt() >= 0,
-          [&](const QVariant& v) { return headset->setMicVolume(static_cast<uint8_t>(qBound(0, v.toInt(), 128))); });
+    if (equalizerEdit) {
+        const bool exhausted = m_settingAttempts.value("equalizer") >= kMaxSettingAttempts
+            || m_settingAttempts.value("equalizerBootstrap") >= kMaxSettingAttempts;
+        const bool retryable = m_settingAttempts.contains("equalizer") || m_settingAttempts.contains("equalizerBootstrap");
+        // Written, exhausted or not applicable: later polls must not replay the edit.
+        if (exhausted || !retryable) {
+            m_equalizerEdit.reset();
+            m_settingAttempts.remove("equalizer");
+            m_settingAttempts.remove("equalizerBootstrap");
+        }
+        if (exhausted)
+            errors.append("equalizer: retry limit reached");
+    }
+    auto applyReadable = [&](const QString& key, bool supported, auto writeValue, auto levelOf) {
+        const bool readable = m_settingReadbacks.value(key).readable;
+        const bool edited = m_settingEdits.value(key) == m_activeHeadsetSettingsKey;
+        apply(key, supported && (edited || !readable) && m_desiredSettings.value(key, -1).toInt() >= 0,
+              [&](const QVariant& v) {
+                  const auto result = writeValue(v.toInt());
+                  // An acknowledgement is not read-back on a write-only headset.
+                  if (result)
+                      m_settingReadbacks[key].level = readable ? levelOf(*result) : -1;
+                  return result;
+              });
+        if (edited && readable && m_settingAttempts.value(key) >= kMaxSettingAttempts) {
+            // Let the next valid reading replace the failed preference, even if
+            // the headset still reports the value from before the edit.
+            m_settingEdits.remove(key);
+            m_settingAttempts.remove(key);
+            m_appliedSettings.remove(key);
+            errors.append(key + ": retry limit reached");
+        }
+    };
+    applyReadable("inactiveTime", m_hasInactiveTimeCapability,
+          [&](int v) { return headset->setInactiveTime(static_cast<uint8_t>(qBound(0, v, 255))); },
+          [](const auto& result) { return int(result.minutes); });
+    applyReadable("micVolume", m_hasMicVolumeCapability,
+          [&](int v) { return headset->setMicVolume(static_cast<uint8_t>(qBound(0, v, 128))); },
+          [](const auto& result) { return int(result.volume); });
     apply("noiseFilter", m_hasNoiseFilterCapability && m_desiredSettings.value("noiseFilter", -1).toInt() >= 0,
           [&](const QVariant& v) { return headset->setNoiseFilter(static_cast<uint8_t>(qBound(0, v.toInt(), 2))); });
-    apply("volumeLimiter", m_hasVolumeLimiterCapability && m_desiredSettings.value("volumeLimiter", -1).toInt() >= 0,
-          [&](const QVariant& v) { return headset->setVolumeLimiter(qBound(0, v.toInt(), 1) != 0); });
-    apply("micMuteLedBrightness", m_hasMicMuteLedBrightnessCapability && m_desiredSettings.value("micMuteLedBrightness", -1).toInt() >= 0,
-          [&](const QVariant& v) { return headset->setMicMuteLedBrightness(static_cast<uint8_t>(qBound(0, v.toInt(), 3))); });
+    applyReadable("volumeLimiter", m_hasVolumeLimiterCapability,
+          [&](int v) { return headset->setVolumeLimiter(qBound(0, v, 1) != 0); },
+          [](const auto& result) { return result.enabled ? 1 : 0; });
+    applyReadable("micMuteLedBrightness", m_hasMicMuteLedBrightnessCapability,
+          [&](int v) { return headset->setMicMuteLedBrightness(static_cast<uint8_t>(qBound(0, v, 3))); },
+          [](const auto& result) { return int(result.brightness); });
     apply("bluetoothWhenPoweredOn", m_hasBluetoothWhenPoweredOnCapability && m_desiredSettings.value("bluetoothWhenPoweredOn", -1).toInt() >= 0,
           [&](const QVariant& v) { return headset->setBluetoothWhenPoweredOn(qBound(0, v.toInt(), 1) != 0); });
     apply("bluetoothCallVolume", m_hasBluetoothCallVolumeCapability && m_desiredSettings.value("bluetoothCallVolume", -1).toInt() >= 0,
@@ -1050,12 +1271,16 @@ HeadsetControlState HeadsetControlMonitor::snapshot() const
     state.sidetoneLevel = sidetoneLevel();
     state.headsetVolumeLevel = headsetVolumeLevel();
     state.headsetVolumeRequestRevision = m_headsetVolumeRequestRevision;
+    state.settingReadbacks = m_settingReadbacks;
     state.sidetoneRequestRevision = sidetoneRevision();
     state.activeDeviceKey = m_activeHeadsetSettingsKey;
     state.hasEqualizerCapability = m_hasEqualizerCapability;
     state.equalizerLayout = m_equalizerLayout;
     state.equalizerPresetCurves = m_equalizerPresetCurves;
     state.equalizerPresetNames = equalizerPresetNames();
+    state.canReadEqualizerPreset = m_canReadEqualizerPreset;
+    state.activeEqualizerPreset = m_activeEqualizerPreset;
+    state.equalizerRequestRevision = m_equalizerRequestRevision;
     state.anyDeviceFound = anyDeviceFound();
     state.testModeEnabled = testModeEnabled();
     state.testProfile = testProfile();
@@ -1155,7 +1380,8 @@ void HeadsetControlMonitor::setTestModeEnabled(bool enabled)
 
 void HeadsetControlMonitor::setTestProfile(int profile)
 {
-    const int sanitizedProfile = profile == 10 ? 10 : qBound(1, profile, 8);
+    // Profile 9 (battery only) stays reserved.
+    const int sanitizedProfile = profile >= 10 && profile <= 12 ? profile : qBound(1, profile, 8);
     if (m_testProfile == sanitizedProfile)
     {
         return;
@@ -1220,6 +1446,13 @@ void HeadsetControlMonitor::clearDeviceState()
     m_micAttached = -1;
     m_sidetoneLevel = -1;
     m_headsetVolumeLevel = -1;
+    for (auto& readback : m_settingReadbacks)
+    {
+        readback.readable = false;
+        readback.level = -1;
+    }
+    m_canReadEqualizerPreset = false;
+    m_activeEqualizerPreset = -1;
     m_sidetoneMode = headsetcontrol::SidetoneMode::Unknown;
     ++m_sidetoneGeneration;
     m_activeHeadsetIndex = -1;

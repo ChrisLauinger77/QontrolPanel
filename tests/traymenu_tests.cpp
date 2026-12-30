@@ -371,7 +371,7 @@ private slots:
         QTest::addColumn<QByteArray>("capability");
         QTest::addColumn<QByteArray>("setting");
         QTest::newRow("volumeLimiter") << QString("volumeLimiter") << QByteArray("hasVolumeLimiterCapability")
-            << QByteArray("headsetcontrolVolumeLimiter");
+            << QByteArray("volumeLimiter"); // Effective value from the bridge.
         QTest::newRow("bluetoothWhenPoweredOn") << QString("bluetoothWhenPoweredOn") << QByteArray("hasBluetoothWhenPoweredOnCapability")
             << QByteArray("headsetcontrolBluetoothWhenPoweredOn");
     }
@@ -393,7 +393,7 @@ private slots:
         auto* tray = qobject_cast<TrayMenu*>(systemTray->property("contextMenu").value<QObject*>());
         QVERIFY(tray);
         auto* headset = engine.singletonInstance<QObject*>(m_headsetType);
-        auto* settings = engine.singletonInstance<QObject*>(m_settingsType);
+        auto* settings = id == "volumeLimiter" ? headset : engine.singletonInstance<QObject*>(m_settingsType);
         headset->setProperty("batteryStatus", "BATTERY_UNAVAILABLE");
         for (const auto* flag : {"hasLightsCapability", "hasVoicePromptsCapability", "hasRotateToMuteCapability",
                                  "hasEqualizerPresetsCapability", "hasAncCapability"})
@@ -950,6 +950,33 @@ private slots:
         actionFor(equalizerMenu, "equalizer:0")->trigger();
         QVERIFY(!headset->property("customEqualizerEnabled").toBool());
         QVERIFY(actionFor(equalizerMenu, "equalizer:0")->isChecked());
+
+        // Headsets that report their state are shown as reported, not as saved.
+        const auto customEntry = [&]() -> QAction* {
+            for (auto* action : actionFor(headsetMenu, "equalizer")->menu()->actions()) {
+                if (action->text() == QStringLiteral("Custom") && action->isVisible())
+                    return action;
+            }
+            return nullptr;
+        };
+        QVERIFY(!customEntry());
+        headset->setProperty("canReadEqualizerPreset", true);
+        headset->setProperty("customEqualizerReported", true);
+        headset->setProperty("equalizerPreset", -1);
+        QVERIFY(customEntry() && customEntry()->isChecked() && !customEntry()->isEnabled());
+        for (const auto* id : {"equalizer:0", "equalizer:1"})
+            QVERIFY(!actionFor(actionFor(headsetMenu, "equalizer")->menu(), id)->isChecked());
+        actionFor(actionFor(headsetMenu, "equalizer")->menu(), "equalizer:1")->trigger();
+        QCOMPARE(headset->property("equalizerPreset").toInt(), 1);
+        headset->setProperty("customEqualizerReported", false);
+        QVERIFY(!customEntry());
+        QVERIFY(actionFor(actionFor(headsetMenu, "equalizer")->menu(), "equalizer:1")->isChecked());
+        auto* limiter = actionFor(headsetMenu, "volumeLimiter");
+        headset->setProperty("volumeLimiter", 1);
+        QVERIFY(limiter && limiter->isChecked());
+        limiter->trigger(); // Toggles the reported state, so it turns the limiter off.
+        QCOMPARE(headset->property("volumeLimiter").toInt(), 0);
+        QVERIFY(!limiter->isChecked());
 
         settings->setProperty("enableMediaSessionManager", false);
         QVERIFY(!previous->isVisible());
