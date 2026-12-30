@@ -30,6 +30,7 @@ ColumnLayout {
         { text: qsTr("6 - Full battery"), value: 6 },
         { text: qsTr("7 - Low battery"), value: 7 },
         { text: qsTr("8 - Charging, level unknown"), value: 8 },
+        { text: qsTr("9 - Battery only"), value: 9 },
         { text: qsTr("10 - Limited capabilities"), value: 10 },
         { text: qsTr("11 - Custom equalizer curve"), value: 11 },
         { text: qsTr("12 - Inactive time disabled"), value: 12 }

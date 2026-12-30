@@ -146,7 +146,7 @@ Light color uses the set-only `CAP_LIGHT_COLOR` capability and applies to every 
 
 Sending a color turns the lights on, so the monitor sends it only when the desired lights toggle is on or the headset has no `CAP_LIGHTS` toggle. Writes always apply lights before color. Turning lights off and on invalidates the color acknowledgement so the saved color is restored after plain on; reconnects replay both in the same order. The Lights card supports color-only headsets and disables its swatch while the lights toggle is off. Color is available only in settings, with no tray action.
 
-The pinned HeadsetControl revision `7b760dd` advertises light color only on the synthetic test device, in all supported profiles except 10. Profile 3 shows the color control; profile 10 hides it. Its Corsair Virtuoso XT/SE support includes the lights toggle but not light color, and no app-side device list enables this control.
+The pinned HeadsetControl revision advertises light color only on the synthetic test device. Profile 3 shows the color control. Profiles 9 and 10 hide it. Its Corsair Virtuoso XT/SE support includes the lights toggle but not light color, and no app-side device list enables this control.
 
 When adding a headset preference, keep persisted settings, bridge state, monitor behavior, and QML controls in sync.
 
@@ -219,7 +219,7 @@ Battery level uses `-1` when unavailable. The cache, snapshot, and bridge also c
 
 `HeadsetBattery.formatTime()` is shared by the tray tooltip and settings battery label. Charging uses only time to full; available/discharging uses only time to empty. Unknown estimates and other battery states produce no text. Values below 60 minutes use minutes, and longer values round to the nearest whole hour, for example "about 1 h to full" or "about 5 h left". These are the last device estimates, refreshed at the existing fetch rate.
 
-The pinned test device's profile 2 reports 50% charging with 60 minutes to full. Selectable profiles 6 and 7 report 720 and 72 minutes to empty. Upstream profile 0 additionally reports 302 minutes to empty, but QontrolPanel's profile selector supports 1–8 and 10–12 (default 3). Profile 8 reports charging with level `-1` and no estimates, as some HyperX and Sony headsets do while charging. Profile 10 exposes only sidetone, lights and battery, with no read-back; profile 9 remains reserved and unavailable. Profile 11 reports a custom equalizer curve and profile 12 reports an inactive time of 0 (never). Profile 3 omits both estimates; profiles 1, 4, and 5 fail the battery query.
+The pinned test device's profile 2 reports 50% charging with 60 minutes to full. Selectable profiles 6 and 7 report 720 and 72 minutes to empty. Upstream profile 0 additionally reports 302 minutes to empty, but QontrolPanel's profile selector supports 1–12 (default 3). Profile 8 reports charging with level `-1` and no estimates, as some HyperX and Sony headsets do while charging. Profile 9 reports 42% battery and exposes only `CAP_BATTERY_STATUS`. Profile 10 adds sidetone and lights, with no read-back. Profile 11 reports a custom equalizer curve and profile 12 reports an inactive time of 0 (never). Profile 3 omits both estimates; profiles 1, 4, and 5 fail the battery query.
 
 `HeadsetBattery.formatLevel()` formats the level for the tray tooltip and settings battery label. An unknown level is never shown as `-1%`: charging shows "Charging" and other states show "Battery level unknown". The bridge's `batteryIcon` shows only the charging symbol while charging without a level.
 
@@ -267,7 +267,7 @@ The pinned test device reads back normalized level `77` (native step `15` in the
 
 ## Setting read-back
 
-Microphone volume (0–128), volume limiter (0–1), inactive time (0–255 minutes, 0 = never), and mic mute LED brightness (0–3) use one shared path. `readableSettings()` in `headsetcontrolmonitor.cpp` maps each desired-setting key to its capability, and `canRead()` alone decides whether a headset is queried. With the pinned library that is the SteelSeries Arctis Nova 5 for all four, the Nova 5X for microphone volume and limiter, and the synthetic device except in profiles 6 and 10.
+Microphone volume (0–128), volume limiter (0–1), inactive time (0–255 minutes, 0 = never), and mic mute LED brightness (0–3) use one shared path. `readableSettings()` in `headsetcontrolmonitor.cpp` maps each desired-setting key to its capability, and `canRead()` alone decides whether a headset is queried. With the pinned library that is the SteelSeries Arctis Nova 5 for all four, the Nova 5X for microphone volume and limiter, and the synthetic device except in profiles 6, 9 and 10.
 
 Each reachable, readable headset is queried once per poll, before pending edits are applied. A failed read or a value outside the range returned by the library is unknown (`-1`), never zero, and causes no write. The first successful reading and later external changes become the desired value and baseline, and the bridge stores them in `UserSettings` without sending them back.
 

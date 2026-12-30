@@ -1000,6 +1000,10 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation>8 - 충전 중, 잔량 알 수 없음</translation>
     </message>
     <message>
+        <source>9 - Battery only</source>
+        <translation>9 - 배터리만</translation>
+    </message>
+    <message>
         <source>10 - Limited capabilities</source>
         <translation>10 - 제한된 기능</translation>
     </message>

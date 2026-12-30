@@ -999,6 +999,10 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>9 - Battery only</source>
+        <translation>9 - Battery only</translation>
+    </message>
+    <message>
         <source>10 - Limited capabilities</source>
         <translation type="unfinished"></translation>
     </message>

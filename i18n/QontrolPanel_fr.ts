@@ -921,6 +921,10 @@ Si vous souhaitez soutenir mon travail, toute contribution serait grandement app
         <translation>8 - En charge, niveau inconnu</translation>
     </message>
     <message>
+        <source>9 - Battery only</source>
+        <translation>9 - Batterie uniquement</translation>
+    </message>
+    <message>
         <source>10 - Limited capabilities</source>
         <translation>10 - Fonctionnalités limitées</translation>
     </message>

@@ -1065,6 +1065,10 @@ Możesz ją włączyć w zakładce Komponenty.</translation>
         <translation>8 - Ładowanie, nieznany poziom</translation>
     </message>
     <message>
+        <source>9 - Battery only</source>
+        <translation>9 - Tylko bateria</translation>
+    </message>
+    <message>
         <source>10 - Limited capabilities</source>
         <translation>10 - Ograniczone funkcje</translation>
     </message>

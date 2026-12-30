@@ -911,6 +911,10 @@ If you&apos;d like to support my work, any contribution would be greatly appreci
         <translation>8 - Заряжается, уровень неизвестен</translation>
     </message>
     <message>
+        <source>9 - Battery only</source>
+        <translation>9 - Только батарея</translation>
+    </message>
+    <message>
         <source>10 - Limited capabilities</source>
         <translation>10 - Ограниченные возможности</translation>
     </message>

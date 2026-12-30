@@ -1380,8 +1380,8 @@ void HeadsetControlMonitor::setTestModeEnabled(bool enabled)
 
 void HeadsetControlMonitor::setTestProfile(int profile)
 {
-    // Profile 9 (battery only) stays reserved.
-    const int sanitizedProfile = profile >= 10 && profile <= 12 ? profile : qBound(1, profile, 8);
+    // Preserve the existing fallback to profile 8 for unknown higher IDs.
+    const int sanitizedProfile = profile > 12 ? 8 : qMax(1, profile);
     if (m_testProfile == sanitizedProfile)
     {
         return;

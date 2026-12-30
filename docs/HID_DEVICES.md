@@ -103,7 +103,7 @@ If the device already works in HeadsetControl but not in QontrolPanel, inspect t
 - `setTestModeEnabled(bool enabled)`
 - `setTestProfile(int profile)`
 
-The selector offers profiles 1–8 and 10–12, with profile 3 as the default. Profile 8 reports charging without a battery level. Profile 10 limits the synthetic device to sidetone, lights and battery so capability-gated controls can be tested. Profile 11 reports a custom equalizer curve, and profile 12 an inactive time of 0 (never). Profile 6 accepts writes to these settings without reporting them. Profile 9 remains reserved.
+The selector offers profiles 1–12, with profile 3 as the default. Profile 8 reports charging without a battery level. Profile 9 reports 42% battery and offers no other capabilities. Profile 10 limits the synthetic device to sidetone, lights and battery so capability-gated controls can be tested. Profile 11 reports a custom equalizer curve, and profile 12 an inactive time of 0 (never). Profile 6 accepts writes to these settings without reporting them.
 
 Use test mode for UI and settings work when a physical supported headset is not available. Do not treat test mode as proof that USB HID communication works; it only validates the app-side behavior.
 

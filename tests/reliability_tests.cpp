@@ -1037,10 +1037,8 @@ private slots:
         monitor.stopMonitoring();
         monitor.setTestProfile(8);
         QCOMPARE(monitor.snapshot().testProfile, 8);
-        for (int unsupported : {9, 13}) {
-            monitor.setTestProfile(unsupported);
-            QCOMPARE(monitor.snapshot().testProfile, 8);
-        }
+        monitor.setTestProfile(13);
+        QCOMPARE(monitor.snapshot().testProfile, 8);
         monitor.setTestProfile(0);
         QCOMPARE(monitor.snapshot().testProfile, 1);
     }
@@ -1507,10 +1505,7 @@ private slots:
         const bool wasEnabled = headsetcontrol::isTestDeviceEnabled();
         const int previousProfile = headsetcontrol::getTestProfile();
         Mode mode = Mode::OnOff;
-        bool unsupported = false;
-        HeadsetControlMonitor monitor(nullptr, [&] {
-            if (unsupported)
-                headsetcontrol::setTestProfile(9); // Upstream battery-only fixture.
+        HeadsetControlMonitor monitor(nullptr, [] {
             auto devices = headsetcontrol::discover();
             std::erase_if(devices, [](const auto& headset) {
                 return headset.vendorId() != 0xF00B || headset.productId() != 0xA00C;
@@ -1560,13 +1555,22 @@ private slots:
         QCOMPARE(writes.size(), 5);
         QCOMPARE(writes.last().at(1).toInt(), 49);
         QCOMPARE(monitor.snapshot().sidetoneLevel, -1);
-        unsupported = true;
-        monitor.requestRefresh();
-        QVERIFY(!monitor.snapshot().hasSidetoneCapability);
-        QCOMPARE(monitor.snapshot().sidetoneMode, Mode::Unknown);
+        monitor.setTestProfile(9);
+        const auto batteryOnly = monitor.snapshot();
+        QCOMPARE(batteryOnly.testProfile, 9);
+        QCOMPARE(headsetcontrol::getTestProfile(), 9);
+        QVERIFY(batteryOnly.anyDeviceFound);
+        QCOMPARE(batteryOnly.batteryStatus, QString("BATTERY_AVAILABLE"));
+        QCOMPARE(batteryOnly.batteryLevel, 42);
+        const auto devices = monitor.getCachedDevices();
+        QCOMPARE(devices.size(), 1);
+        QCOMPARE(devices.first().capabilities.size(), 1);
+        QVERIFY(devices.first().capabilities.contains("CAP_BATTERY_STATUS"));
+        QVERIFY(!batteryOnly.hasLightsCapability);
+        QVERIFY(!batteryOnly.hasSidetoneCapability);
+        QCOMPARE(batteryOnly.sidetoneMode, Mode::Unknown);
         monitor.setSidetone(64, 4, monitor.snapshot().sidetoneTarget());
         QCOMPARE(writes.size(), 5);
-        unsupported = false;
         mode = Mode::OnOff;
         monitor.setTestProfile(3);
         QCOMPARE(monitor.snapshot().sidetoneLevel, 85);
